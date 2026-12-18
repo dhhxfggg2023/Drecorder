@@ -44,7 +44,16 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 strips code and resources that are never reached. Without it
+            // the whole material-icons-extended set (thousands of icons) ends
+            // up in the dex for the ~30 this app actually draws, and the APK
+            // is ~50 MB of mostly unreachable code.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }

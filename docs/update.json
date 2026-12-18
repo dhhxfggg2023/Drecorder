@@ -1,17 +1,17 @@
 {
-    "versionCode": 29,
-    "versionName": "0.4.1",
+    "versionCode": 30,
+    "versionName": "0.4.2",
     "minSupportedVersionCode": 1,
-    "apkUrl": "https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.1/drecorder-0.4.1.apk",
+    "apkUrl": "https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.2/drecorder-0.4.2.apk",
     "mirrors": [
-        "https://ghfast.top/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.1/drecorder-0.4.1.apk",
-        "https://gh-proxy.com/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.1/drecorder-0.4.1.apk",
-        "https://ghproxy.net/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.1/drecorder-0.4.1.apk"
+        "https://ghfast.top/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.2/drecorder-0.4.2.apk",
+        "https://gh-proxy.com/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.2/drecorder-0.4.2.apk",
+        "https://ghproxy.net/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.2/drecorder-0.4.2.apk"
     ],
-    "sizeBytes": 53484500,
-    "sha256": "bbdd273d0cf3b3d44eed8a459dbef2cc11257215574440dfecb3886e366d1c07",
+    "sizeBytes": 5068833,
+    "sha256": "22f17b4aa206542dd99095d724d809fe941c5a5647addf204b27d516816028b6",
     "signingCertSha256": "4f070db7fd59b883e7ab771f88cda4bc80ce3b97e1defcf9e7faeab5a496a348",
-    "publishedAt": "2026-12-18T08:50:00Z",
-    "releaseNotes": "v0.4.1\n\n## 新增\n- **淡入 / 淡出**：选中一段后可用，预设 0.2s / 0.5s / 1s / 2s，另有整段与自定义；波形上以渐变遮罩标出。不选中则作用于整段首尾，再点可改时长或移除。\n- **撤销**：顶栏「撤销」可逐步回退切点、淡入淡出、删除、只保留、重复、插入、合并顺序等编辑。\n- **按播放头选中**：底部「选中」按钮以红线为基准选中所在片段，点波形片段也能直接选中。\n- 草稿只在真正编辑后保存，未改动不再留下草稿。\n\n## 修复\n- 切点后中间段试听失败：裁剪时间轴计算错误，现已修复。\n- 删除切点：删掉中间片段后留下的接缝现在可以直接删除，两边保持已删除状态连续播放。\n- 小片段选不上：点片段选中不再受切点半径抢占。\n- 旧版录音波形加载慢：v2 旧缓存自动清理并在后台重算为 v3，迁移一次之后一直秒开。",
+    "publishedAt": "2026-12-18T09:25:00Z",
+    "releaseNotes": "v0.4.2\n\n## 变化\n- APK 体积从约 50 MB 缩减到约 5 MB：开启 R8 代码与资源压缩，剔除未使用的代码与图标，功能与视觉不变。\n\n## 新增（0.4.1）\n- 淡入 / 淡出：预设 0.2s / 0.5s / 1s / 2s 与自定义，波形渐变遮罩，试听与导出生效。\n- 撤销：顶栏逐步回退所有编辑。\n- 按播放头选中；草稿只在真正编辑后保存。\n\n## 修复（0.4.1）\n- 切点后中间段试听失败。\n- 删除切点让两边连续（音频不变）。\n- 小片段选不上。\n- 旧版录音波形缓存自动迁移，不再每次全量解码。",
     "force": false
 }
