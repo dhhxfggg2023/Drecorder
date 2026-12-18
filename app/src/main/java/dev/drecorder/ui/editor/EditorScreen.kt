@@ -39,6 +39,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,6 +51,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
@@ -63,14 +65,19 @@ import dev.drecorder.R
 import dev.drecorder.ui.design.OutlinedActionButton
 import dev.drecorder.ui.design.TextActionButton
 import dev.drecorder.ui.design.TonalActionButton
+import dev.drecorder.ui.recordingTitle
 import dev.drecorder.audio.edit.AudioFormatProbe
 import dev.drecorder.audio.edit.AudioFormatSpec
 import dev.drecorder.audio.edit.EditFormats
 import dev.drecorder.audio.edit.EditClip
+import dev.drecorder.audio.edit.EditDraft
+import dev.drecorder.audio.edit.EditDraftStore
+import dev.drecorder.audio.edit.FadeSpec
 import dev.drecorder.audio.edit.EditCursor
 import dev.drecorder.audio.edit.EditExportResult
 import dev.drecorder.audio.edit.EditExporter
 import dev.drecorder.audio.edit.EditFollow
+import dev.drecorder.audio.edit.EditHistory
 import dev.drecorder.audio.edit.EditMarkerPlan
 import dev.drecorder.audio.edit.EditMarkers
 import dev.drecorder.audio.edit.EditSegment
@@ -155,6 +162,27 @@ fun EditorScreen(
     onExported: (File) -> Unit = {},
     /** Lists the recordings that can be appended to this session. */
     loadLibrary: suspend () -> List<Recording> = { emptyList() },
+    /**
+     * When true and a draft exists for [draftMainSource], the editor starts from
+     * the saved clips (trims, cuts, inserts, merges, fades, deletes, repeats) and
+     * loads every clip's waveform. False starts from [recordings] as-is.
+     */
+    autoRestoreDraft: Boolean = false,
+    /** Persists the draft after every edit. Null disables draft saving. */
+    draftStore: EditDraftStore? = null,
+    /** The recording this draft is anchored to; required when [draftStore] is set. */
+    draftMainSource: File? = null,
+    /** Called after a draft is saved or cleared, so the library list can refresh. */
+    onDraftChanged: () -> Unit = {},
+    /**
+     * Show the recording for listening only: the waveform and the transport stay,
+     * every editing control goes away and the top bar offers "edit" instead. The
+     * player is this screen minus its tools — not a second player with its own
+     * drawing.
+     */
+    playerMode: Boolean = false,
+    /** Invoked from the player's top bar to open the editing tools. */
+    onEdit: () -> Unit = {},
 ) {
     // Text comes from `LocalResources`, not from the context: a string read
     // through the context is cached against the configuration it was created
@@ -165,6 +193,33 @@ fun EditorScreen(
     val scope = rememberCoroutineScope()
 
     var clips by remember { mutableStateOf(emptyList<EditClip>()) }
+    val latestClips = rememberUpdatedState(clips)
+
+    /**
+     * Every edit made in this session, newest last, so "撤销" can walk back
+     * through them one at a time without limit.
+     *
+     * A snapshot is just the previous immutable clip list: no audio is copied
+     * and no pixels are kept, so the stack costs a few hundred bytes per edit.
+     * It starts empty even when the editor opens a restored draft: undo goes
+     * back through what was done in this session, not before it.
+     */
+    var history by remember { mutableStateOf(EditHistory.EMPTY) }
+    // Set the moment an export commits, so leaving the editor does not re-save a
+    // draft whose edits have already been written to a real recording.
+    var draftCommitted by remember { mutableStateOf(false) }
+
+    /**
+     * The track exactly as the main recording was recorded: one full-length
+     * clip, no cuts, no fades. Null until the recordings have been resolved.
+     *
+     * A draft only means "there is an edit to come back to". Opening the
+     * editor and backing out without touching anything leaves this track
+     * unchanged, so there is nothing to resume and no draft is written — a
+     * draft row for an untouched recording was a phantom in the library.
+     */
+    var pristineClips by remember { mutableStateOf<List<EditClip>?>(null) }
+    val latestPristine = rememberUpdatedState(pristineClips)
     var waveforms by remember { mutableStateOf(emptyMap<String, Waveform>()) }
 
     /**
@@ -236,6 +291,8 @@ fun EditorScreen(
     var showExportDialog by remember { mutableStateOf(false) }
     var showOrder by remember { mutableStateOf(false) }
     var pendingEdit by remember { mutableStateOf<PendingEdit?>(null) }
+    var fadePickerFor by remember { mutableStateOf<Pair<EditSegment, Boolean>?>(null) }
+    var fadeCustomText by remember { mutableStateOf("") }
     var insertCandidates by remember { mutableStateOf<List<Recording>?>(null) }
 
     val decodeCancelled = remember { AtomicBoolean(false) }
@@ -295,6 +352,10 @@ fun EditorScreen(
 
         val cacheFile = PeaksCache.fileFor(recording.file, context.filesDir)
         val cached = withContext(Dispatchers.IO) {
+            // Old-format caches (v2 after a format bump) are refused on every
+            // open. Delete them once so this decode is a one-time migration,
+            // not a permanent full decode each time an old recording is opened.
+            PeaksCache.discardIfInvalid(cacheFile, recording.file)
             val read = PeaksCache.read(cacheFile, recording.file)
             // A cache that reads cleanly but is mostly a flat line is not a
             // quiet recording: it is the damage earlier bucketing left behind, and
@@ -392,12 +453,64 @@ fun EditorScreen(
         }
     }
 
+    /**
+     * Writes the current track as a draft, or removes the draft when the track
+     * is back to the untouched recording.
+     *
+     * A draft is a promise that there is something to come back to. Opening the
+     * editor and backing out without touching anything leaves the track equal
+     * to the pristine one, so nothing is written and any earlier draft is
+     * removed — an untouched recording must not grow a phantom draft row.
+     *
+     * Runs off the UI thread; a failed write is logged and swallowed — losing a
+     * draft is bad, but crashing the editor over a full disk is worse.
+     */
+    fun saveDraft(track: List<EditClip>) {
+        val store = draftStore ?: return
+        val main = draftMainSource ?: return
+        val pristine = pristineClips
+        // While the baseline is unknown (the recordings are still resolving)
+        // writing nothing is the safe answer: the editor was just opened.
+        if (pristine == null) return
+        val edited = track != pristine
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                if (edited) {
+                    store.save(EditDraft(main.absolutePath, track))
+                } else {
+                    store.remove(main.absolutePath)
+                }
+                onDraftChanged()
+            }.onFailure { Log.w("DrecorderDraft", "save draft failed", it) }
+        }
+    }
+
+    /** Removes the draft once its edits have been exported. */
+    fun clearDraft() {
+        val store = draftStore ?: return
+        val main = draftMainSource ?: return
+        draftCommitted = true
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                store.remove(main.absolutePath)
+                onDraftChanged()
+            }.onFailure { Log.w("DrecorderDraft", "clear draft failed", it) }
+        }
+    }
+
     /** Fills the track from the recordings this session opened with. */
     LaunchedEffect(recordings) {
         if (clips.isNotEmpty()) return@LaunchedEffect
-        clips = recordings.map { recording ->
+        val restored = if (autoRestoreDraft && draftStore != null && draftMainSource != null) {
+            draftStore.load(draftMainSource)
+        } else {
+            null
+        }
+        val untouched = recordings.map { recording ->
             EditClip(file = recording.file, startMs = 0L, endMs = recording.durationMs)
         }
+        pristineClips = untouched
+        clips = restored?.clips ?: untouched
         waveforms = recordings.associate { recording ->
             recording.file.path to Waveform(
                 displayName = recording.displayName,
@@ -407,6 +520,9 @@ fun EditorScreen(
         val length = EditTrack.totalMs(clips)
         viewportSpanMs = EditMarkerPlan.initialSpanMs(length)
         playheadMs = 0L
+        // A restored draft is kept as-is; a fresh open writes nothing until the
+        // user actually edits. Saving on open is what left a draft row behind
+        // for a recording nobody had touched.
     }
 
     DisposableEffect(Unit) {
@@ -419,6 +535,24 @@ fun EditorScreen(
             decodeCancelled.set(true)
             waveformScope.coroutineContext.cancelChildren(CancellationException("editor closed"))
             previewPlayer.release()
+            // Flush the latest track synchronously. Backing out is exactly when a
+            // draft matters most, and an async write launched here could be
+            // cancelled along with the screen before it lands. Same rule as
+            // saveDraft: only an edited track is worth a draft; backing out of
+            // an untouched recording removes any stale draft instead of writing
+            // one for an edit that never happened.
+            val store = draftStore
+            val main = draftMainSource
+            val pristine = latestPristine.value
+            if (!draftCommitted && store != null && main != null && pristine != null) {
+                runCatching {
+                    if (latestClips.value != pristine) {
+                        store.save(EditDraft(main.absolutePath, latestClips.value))
+                    } else {
+                        store.remove(main.absolutePath)
+                    }
+                }.onFailure { Log.w("DrecorderDraft", "flush draft on exit failed", it) }
+            }
         }
     }
 
@@ -667,7 +801,11 @@ fun EditorScreen(
         // more: a composition exists to be muxed into one file, and asking its
         // player for the sound of an edit is what answered with silence for
         // three releases (m00678).
-        val started = previewPlayer.play(clips, fromMs = from)
+        val started = previewPlayer.play(
+            clips,
+            fromMs = from,
+            durationOf = { file -> waveforms[file.path]?.durationMs ?: 0L },
+        )
         previewPlaying = started
         if (!started) {
             buffering = false
@@ -859,6 +997,10 @@ fun EditorScreen(
             previewPlayer.pause()
             previewPlaying = false
         }
+        // The one gate every edit goes through, so this is the only place a
+        // snapshot has to be taken. An operation that could not change the
+        // track hands back an equal list and EditHistory ignores it.
+        history = history.record(clips, updated)
         clips = updated
         pickedSegment = null
         pickedCutMs = null
@@ -871,6 +1013,41 @@ fun EditorScreen(
             EditFollow.MIN_SPAN_MS.coerceAtMost(length),
             length,
         )
+        saveDraft(updated)
+    }
+
+    /**
+     * Takes the track back to how it was before the last edit.
+     *
+     * Repeated presses walk further back until the session's starting state;
+     * there is no limit. Everything derived from the clips — waveform, cut
+     * markers, fades, total length, draft — is recomputed from the restored
+     * list, so this one state change brings the whole screen back with it.
+     */
+    fun undoLastEdit() {
+        if (exporting) return
+        val step = history.undo() ?: return
+        if (previewPlaying) {
+            previewPlayer.pause()
+            previewPlaying = false
+        }
+        history = step.history
+        clips = step.clips
+        pickedSegment = null
+        pickedCutMs = null
+        // The export marker said "this edit is already on disk"; after going
+        // back it no longer is, so leaving must save the draft again.
+        draftCommitted = false
+        val length = EditTrack.totalMs(step.clips)
+        playheadMs = playheadMs.coerceIn(0L, length)
+        if (length > 0L) {
+            viewportSpanMs = viewportSpanMs.coerceIn(
+                EditFollow.MIN_SPAN_MS.coerceAtMost(length),
+                length,
+            )
+        }
+        saveDraft(step.clips)
+        notice = resources.getString(R.string.editor_undo_done)
     }
 
     /** Splits the track where the playhead stands. */
@@ -882,6 +1059,43 @@ fun EditorScreen(
         }
         pickedCutMs = null
         afterEdit(updated)
+    }
+
+    /** Applies or clears one end of a fade; the other end is left untouched. */
+    fun applyFade(segment: EditSegment, fadeIn: Boolean, durationMs: Long) {
+        val updated = EditTrack.setFade(
+            clips,
+            segment.startMs,
+            segment.endMs,
+            // -1 means "leave this end as it is", so fade-in and fade-out
+            // can coexist on the same stretch.
+            if (fadeIn) durationMs else -1L,
+            if (fadeIn) -1L else durationMs,
+        )
+        // The model caps the duration so the two ends cannot overlap. Read back
+        // what actually stuck and say so instead of claiming the full value.
+        val overlapped = EditTrack.keepOnly(updated, segment.startMs, segment.endMs)
+        val effective = if (fadeIn) {
+            overlapped.firstOrNull()?.fade?.fadeInMs ?: 0L
+        } else {
+            overlapped.lastOrNull()?.fade?.fadeOutMs ?: 0L
+        }
+        afterEdit(updated)
+        notice = when {
+            // Asked for a fade and got none: the other end fills the clip. The
+            // "removed" wording would claim the user deleted something they
+            // never had.
+            durationMs > 0L && effective <= 0L -> resources.getString(R.string.editor_fade_no_room)
+            durationMs > 0L && effective < durationMs -> resources.getString(
+                R.string.editor_fade_limited,
+                "${effective / 1000f}s",
+            )
+
+            fadeIn && durationMs > 0L -> resources.getString(R.string.editor_fade_applied_in)
+            fadeIn -> resources.getString(R.string.editor_fade_removed_in)
+            durationMs > 0L -> resources.getString(R.string.editor_fade_applied_out)
+            else -> resources.getString(R.string.editor_fade_removed_out)
+        }
     }
 
     // --- export ----------------------------------------------------------------
@@ -969,6 +1183,8 @@ fun EditorScreen(
                         Toast.LENGTH_LONG,
                     ).show()
                     onExported(result.file)
+                    // The edit is committed now; the draft has served its purpose.
+                    clearDraft()
                 }
 
                 is EditExportResult.Failure -> {
@@ -1002,20 +1218,56 @@ fun EditorScreen(
 
     // --- the screen ------------------------------------------------------------
 
-    val picked = pickedSegment
+    // No explicit selection means the whole track: the action row (including
+    // fade in / fade out) stays usable without having to tap the waveform first.
+    // The waveform highlight stays with the explicit selection so an untouched
+    // recording is not tinted from end to end.
+    val picked = pickedSegment ?: if (totalMs > 0L) EditSegment(0L, totalMs) else null
     val pickedHasAudio = picked != null && EditTrack.totalMs(
         EditTrack.keepOnly(clips, picked.startMs, picked.endMs),
     ) > 0L
+    /** The fade on the two ends of the picked stretch, for button captions. */
+    val pickedFade = remember(clips, picked) {
+        val segment = picked ?: return@remember FadeSpec.NONE
+        val overlapped = EditTrack.keepOnly(clips, segment.startMs, segment.endMs)
+        FadeSpec(
+            fadeInMs = overlapped.firstOrNull()?.fade?.fadeInMs ?: 0L,
+            fadeOutMs = overlapped.lastOrNull()?.fade?.fadeOutMs ?: 0L,
+        )
+    }
 
-    /** Whether the picked cut point can actually be removed. */
-    val cutJoinable = pickedCutMs?.let { at -> EditTrack.canJoinAt(clips, at) } ?: false
+    /** Where each clip's fade sits on the track timeline, for the waveform overlay. */
+    val trackFades = remember(clips) {
+        var cursor = 0L
+        clips.mapNotNull { clip ->
+            val start = cursor
+            val end = start + clip.durationMs
+            cursor = end
+            if (clip.fade.active) Triple(start, end, clip.fade) else null
+        }
+    }
+
+    /** Every seam the picked cut point closes: a cut point may hide several seams. */
+    val cutSeams = remember(clips, pickedCutMs) {
+        val at = pickedCutMs ?: return@remember emptyList<Int>()
+        var cursor = 0L
+        clips.indices.drop(1).filter { index ->
+            cursor += clips[index - 1].durationMs
+            cursor == at
+        }
+    }
+    /** A cut point the user wants gone: every seam under it is removed. */
+    val cutRemovable = cutSeams.isNotEmpty()
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = if (runs.size > 1) {
+                        text = if (playerMode) {
+                            recordings.firstOrNull()?.let { recordingTitle(it) }
+                                ?: stringResource(R.string.editor_title)
+                        } else if (runs.size > 1) {
                             stringResource(R.string.editor_title_merged, runs.size)
                         } else {
                             stringResource(R.string.editor_title)
@@ -1033,22 +1285,37 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    // Which recording goes first is a decision only the user can
-                    // make, and it has to be visible without scrolling anything
-                    // (「怎么决定先后顺序呢，你也没做」 → 「没看到」, 2026-10-23).
-                    // It is shown even while there is only one recording, because
-                    // a button that appears only in the state the user is not in
-                    // is a button that does not exist: the dialog then says what
-                    // to do about it.
-                    TextActionButton(
-                        text = stringResource(R.string.editor_order),
-                        onClick = { showOrder = true },
-                    )
-                    TextActionButton(
-                        text = stringResource(R.string.editor_export),
-                        enabled = !exporting && clips.isNotEmpty() && totalMs > 0L,
-                        onClick = { showExportDialog = true },
-                    )
+                    if (playerMode) {
+                        TextActionButton(
+                            text = stringResource(R.string.library_edit),
+                            onClick = onEdit,
+                        )
+                    } else {
+                        // Which recording goes first is a decision only the user
+                        // can make, and it has to be visible without scrolling
+                        // anything (「怎么决定先后顺序呢，你也没做」 → 「没看到」,
+                        // 2026-10-23). It is shown even while there is only one
+                        // recording: a button that appears only in the state the
+                        // user is not in is a button that does not exist.
+                        // Undo sits in the top bar next to the other
+                        // session-wide actions, not among the tools above the
+                        // transport: it acts on whatever the last edit was, and
+                        // the bar is the one place that never scrolls away.
+                        TextActionButton(
+                            text = stringResource(R.string.editor_undo),
+                            enabled = history.canUndo && !exporting,
+                            onClick = { undoLastEdit() },
+                        )
+                        TextActionButton(
+                            text = stringResource(R.string.editor_order),
+                            onClick = { showOrder = true },
+                        )
+                        TextActionButton(
+                            text = stringResource(R.string.editor_export),
+                            enabled = !exporting && clips.isNotEmpty() && totalMs > 0L,
+                            onClick = { showExportDialog = true },
+                        )
+                    }
                 },
             )
         },
@@ -1068,7 +1335,7 @@ fun EditorScreen(
             // The merge strip: the only list in the editor, and it names the
             // recordings being laid end to end — never the cut points, which are
             // already drawn on the waveform and are not something to reorder.
-            if (runs.size > 1) {
+            if (runs.size > 1 && !playerMode) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1124,14 +1391,17 @@ fun EditorScreen(
                         // A getter, not the value: this is what keeps the page
                         // from recomposing on every frame of playback.
                         playhead = { playheadMs },
-                        markers = cutPoints,
+                        markers = if (playerMode) emptyList() else cutPoints,
                         onTimelineDrag = { delta -> panBy(delta) },
                         onMarkerSelect = { ms ->
                             pickedCutMs = if (pickedCutMs == ms) null else ms
                             pickedSegment = null
                         },
                         onSegmentTap = { timeMs ->
-                            // Tapping the picked stretch again lets it go.
+                            // A tap picks the stretch under the finger. Even a
+                            // tiny stretch is reachable: a cut point's 40 px hit
+                            // radius wins before this callback, so what reaches
+                            // here is genuinely inside a stretch.
                             val at = EditMarkers.segmentContaining(cutPoints, timeMs, totalMs)
                             pickedSegment = if (pickedSegment == at) null else at
                             pickedCutMs = null
@@ -1170,7 +1440,10 @@ fun EditorScreen(
                         // wall (「波形不要整个界面都挤满了」, 2026-10-23).
                         modifier = Modifier.fillMaxSize(),
                         bandHeight = WAVEFORM_HEIGHT,
-                        selectedRange = picked,
+                        // Only an explicit pick tints the waveform; when no cut
+                        // points exist there is nothing meaningful to highlight.
+                        selectedRange = if (!playerMode) pickedSegment else null,
+                        fades = if (playerMode) emptyList() else trackFades,
                     )
                 }
 
@@ -1182,7 +1455,7 @@ fun EditorScreen(
                 // up and down whenever a message showed up. The blank space
                 // around the band is large; spending some of it on a floating
                 // row costs nothing and leaves the picture exactly where it was.
-                Box(
+                if (!playerMode) Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .fillMaxHeight(),
@@ -1216,14 +1489,23 @@ fun EditorScreen(
                                 if (pickedCutMs != null) {
                                     CutActionsRow(
                                         cutMs = pickedCutMs!!,
-                                        joinable = cutJoinable,
+                                        joinable = cutRemovable,
                                         onDelete = {
                                             val at = pickedCutMs
                                             pickedCutMs = null
-                                            if (at != null) {
-                                                afterEdit(EditTrack.removeCutAt(clips, at))
-                                                notice = resources.getString(R.string.editor_marker_deleted)
+                                            if (at == null) return@CutActionsRow
+                                            var updated = clips
+                                            // Several seams can land on the same
+                                            // marker after a stretch was deleted:
+                                            // remove them all, or the marker draws
+                                            // once but always refuses to go away.
+                                            while (true) {
+                                                val next = EditTrack.removeCutAt(updated, at)
+                                                if (next === updated || next == updated) break
+                                                updated = next
                                             }
+                                            afterEdit(updated)
+                                            notice = resources.getString(R.string.editor_marker_deleted)
                                         },
                                     )
                                 } else {
@@ -1232,9 +1514,16 @@ fun EditorScreen(
                                         segment = segment,
                                         enabled = pickedHasAudio,
                                         repeatEnabled = true,
+                                        implicitAll = pickedSegment == null,
                                         onDelete = { pendingEdit = PendingEdit.DeleteSegment(segment) },
                                         onKeepOnly = { pendingEdit = PendingEdit.KeepOnly(segment) },
                                         onRepeat = { pendingEdit = PendingEdit.Repeat(segment) },
+                                        onFadeIn = { fadePickerFor = segment to true },
+                                        onFadeOut = { fadePickerFor = segment to false },
+                                        fadeInCaption = if (pickedFade.fadeInMs > 0L)
+                                            "${stringResource(R.string.editor_fade_in)} ${pickedFade.fadeInMs / 1000f}s" else null,
+                                        fadeOutCaption = if (pickedFade.fadeOutMs > 0L)
+                                            "${stringResource(R.string.editor_fade_out)} ${pickedFade.fadeOutMs / 1000f}s" else null,
                                     )
                                 }
                             }
@@ -1249,7 +1538,7 @@ fun EditorScreen(
             // the transport. These were a music note in the toolbar and a bare
             // plus floating next to the clock; neither looked like something to
             // press, and neither was where the thumb already is (m00376).
-            Row(
+            if (!playerMode) Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp),
@@ -1259,6 +1548,21 @@ fun EditorScreen(
                 TextActionButton(
                     text = stringResource(R.string.editor_marker_add),
                     onClick = { addCut() },
+                )
+                TextActionButton(
+                    text = stringResource(R.string.editor_select_at_playhead),
+                    enabled = totalMs > 0L,
+                    onClick = {
+                        val at = EditMarkers.segmentContaining(cutPoints, playheadMs, totalMs)
+                        pickedSegment = at
+                        pickedCutMs = null
+                        notice = resources.getString(
+                            R.string.editor_segment_picked,
+                            formatDuration(at.startMs),
+                            formatDuration(at.endMs),
+                            formatDuration(at.durationMs),
+                        )
+                    },
                 )
                 TextActionButton(
                     text = stringResource(R.string.editor_insert_audio),
@@ -1367,6 +1671,111 @@ fun EditorScreen(
         )
     }
 
+    // Fade duration picker: presets cover the common cases in one tap; a custom
+    // field covers the rest. A zero duration removes the fade from that end.
+    fadePickerFor?.let { pair ->
+        val (segment, isIn) = pair
+        // What this end may actually take, not the length of the stretch: the
+        // other end of the same clip may already hold a fade, and the two may
+        // not overlap. Offering the stretch's own length there promised a
+        // fade-out of the whole clip and then delivered zero, silently.
+        val maxMs = EditTrack.fadeRoomMs(clips, segment.startMs, segment.endMs, isIn)
+        val presets = listOf(200L, 500L, 1_000L, 2_000L)
+        AlertDialog(
+            onDismissRequest = { fadePickerFor = null },
+            title = { Text(stringResource(
+                if (isIn) R.string.editor_fade_in_title else R.string.editor_fade_out_title,
+            )) },
+            text = {
+                Column {
+                    Text(stringResource(
+                        if (isIn) R.string.editor_fade_pick_body_in else R.string.editor_fade_pick_body_out,
+                    ))
+                    // No room left means the other end already fills the clip.
+                    // The durations would all land on zero, which reads as
+                    // "removed" rather than "cannot": say so and keep only the
+                    // ways out.
+                    if (maxMs <= 0L) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(stringResource(R.string.editor_fade_no_room))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    // Presets in one row of compact text buttons: a vertical
+                    // stack of full-width buttons made the dialog very tall.
+                    if (maxMs > 0L) Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        // Every preset stays visible: a value longer than this
+                        // stretch simply becomes the whole stretch, which is what
+                        // the user meant and what they cannot compute by hand.
+                        presets.forEach { ms ->
+                            TextButton(onClick = {
+                                fadePickerFor = null
+                                applyFade(segment, isIn, ms.coerceAtMost(maxMs))
+                            }) { Text("${ms / 1000f}s") }
+                        }
+                    }
+                    // The room this end actually has, in one tap. Choosing "whole"
+                    // used to be impossible without knowing the exact duration:
+                    // the presets hid anything longer and the custom field
+                    // refused it.
+                    if (maxMs > 0L) {
+                        TextButton(
+                            onClick = {
+                                fadePickerFor = null
+                                applyFade(segment, isIn, maxMs)
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.editor_fade_whole,
+                                    formatDuration(maxMs),
+                                ),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = fadeCustomText,
+                            onValueChange = { fadeCustomText = it },
+                            label = { Text(stringResource(R.string.editor_fade_custom)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val custom = fadeCustomText.toFloatOrNull()
+                        TextButton(
+                            // Only "no number yet" disables this. A number that is
+                            // too long means "all the room there is", so it is
+                            // clamped on the way in rather than refused at the
+                            // button.
+                            enabled = custom != null && custom > 0f,
+                            onClick = {
+                                if (custom == null) return@TextButton
+                                fadePickerFor = null
+                                fadeCustomText = ""
+                                applyFade(
+                                    segment,
+                                    isIn,
+                                    (custom * 1000L).toLong().coerceIn(0L, maxMs),
+                                )
+                            },
+                        ) { Text(stringResource(android.R.string.ok)) }
+                    }
+                    TextButton(onClick = {
+                        fadePickerFor = null
+                        fadeCustomText = ""
+                        applyFade(segment, isIn, 0L)
+                    }) {
+                        Text(stringResource(
+                            if (isIn) R.string.editor_fade_clear_in else R.string.editor_fade_clear_out,
+                        ))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { fadePickerFor = null }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
+    }
+
     pendingEdit?.let { edit ->
         val (title, body) = when (edit) {
             is PendingEdit.DeleteSegment -> R.string.editor_delete_confirm_title to
@@ -1441,6 +1850,7 @@ fun EditorScreen(
                                 ),
                             )
                         }
+
 
                         is PendingEdit.Overwrite -> startExport(confirmed.file)
                     }

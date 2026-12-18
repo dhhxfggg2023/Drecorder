@@ -49,6 +49,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.drecorder.audio.CaptureScope
 import dev.drecorder.audio.CaptureState
 import dev.drecorder.audio.EncoderSpec
+import dev.drecorder.audio.edit.EditClip
+import dev.drecorder.audio.edit.EditDraft
+import dev.drecorder.audio.edit.EditDraftStore
 import dev.drecorder.audio.isAvailableOnDevice
 import dev.drecorder.capture.AppVisibility
 import dev.drecorder.capture.CaptureOverlay
@@ -58,6 +61,7 @@ import dev.drecorder.capture.RecordSettings
 import dev.drecorder.data.DerivedMarker
 import dev.drecorder.data.Recording
 import dev.drecorder.data.RecordingLibrary
+import dev.drecorder.data.formatDuration
 import dev.drecorder.data.SilentMarker
 import dev.drecorder.data.UpdateSafety
 import dev.drecorder.ui.DrecorderNavigationBar
@@ -167,6 +171,7 @@ class MainActivity : ComponentActivity() {
 private enum class Screen {
     Home,
     Library,
+    Player,
     Settings,
     SettingsScope,
     SettingsAudio,
@@ -205,6 +210,10 @@ private fun DrecorderApp(
         // same gesture had two different destinations depending on how it was
         // made.
         screen = when (screen) {
+            Screen.Player -> {
+                libraryEntry++
+                Screen.Library
+            }
             Screen.Editor -> {
                 libraryEntry++
                 Screen.Library
@@ -258,6 +267,24 @@ private fun DrecorderApp(
     // a rotation used to drop both the editor screen and the splice built in it.
     var editingPaths by rememberSaveable { mutableStateOf<List<String>>(arrayListOf()) }
     var editingTargets by remember { mutableStateOf<List<Recording>>(emptyList()) }
+    // Whether the editor should load the saved draft for its main source.
+    var editorAutoRestore by remember { mutableStateOf(false) }
+    // The recording a draft is anchored to. It is NOT editingTargets.first(): when
+    // a draft inserts clips from other recordings, the targets are assembled from
+    // the library (newest first), so the first entry can be an inserted source.
+    // Anchoring the draft to that would look up the wrong draft and silently fall
+    // back to a fresh edit.
+    var editorDraftMain by remember { mutableStateOf<File?>(null) }
+
+    // Drafts: one per main recording, holding the whole edit (including inserted
+    // clips) so backing out or restoring reproduces it exactly.
+    val draftStore = remember(context) { EditDraftStore(context.filesDir) }
+    var draftVersion by remember { mutableIntStateOf(0) }
+    // The recording the full-screen player is showing.
+    var playerTarget by remember { mutableStateOf<Recording?>(null) }
+    // Non-null while the "restore draft?" dialog is up.
+    var pendingRestore by remember { mutableStateOf<Pair<Recording, EditDraft>?>(null) }
+
     val library = remember(context) {
         RecordingLibrary(
             directoryProvider = {
@@ -274,6 +301,7 @@ private fun DrecorderApp(
     }
 
     val savedToast = stringResource(R.string.home_saved_toast)
+    val draftDeletedToast = stringResource(R.string.draft_deleted)
 
     // Restores the editor's targets after a rotation, from the saved paths.
     LaunchedEffect(editingPaths) {
@@ -286,6 +314,45 @@ private fun DrecorderApp(
             library.recordings().associateBy { it.file.path }
         }
         editingTargets = editingPaths.mapNotNull { byPath[it] }
+    }
+
+    /**
+     * Enters the editor for [main]. With [restore], loads its draft and assembles
+     * every file the draft references (including inserted clips) so all waveforms
+     * are available; the editor then starts from the saved clips. Without it the
+     * editor starts from the recording as-is.
+     */
+    fun openEditor(main: Recording, restore: Boolean) {
+        pendingRestore = null
+        fun startFresh() {
+            editorAutoRestore = false
+            editorDraftMain = main.file
+            editingTargets = listOf(main)
+            editingPaths = ArrayList(listOf(main.file.path))
+            screen = Screen.Editor
+        }
+        if (!restore) {
+            startFresh()
+            return
+        }
+        val draft = draftStore.load(main.file)
+        if (draft == null) {
+            startFresh()
+            return
+        }
+        appScope.launch {
+            val all = withContext(Dispatchers.IO) { library.recordings() }
+            val paths = draft.clips.map { it.file.absolutePath }.toSet()
+            var targets = all.filter { it.file.absolutePath in paths }
+            if (targets.none { it.file.absolutePath == main.file.absolutePath }) {
+                targets = listOf(main) + targets
+            }
+            editorAutoRestore = true
+            editorDraftMain = main.file
+            editingTargets = targets
+            editingPaths = ArrayList(targets.map { it.file.path })
+            screen = Screen.Editor
+        }
     }
 
     // The file a running session is writing, by name. The library must not offer
@@ -551,16 +618,54 @@ private fun DrecorderApp(
                 // entry point instead of failing here.
                 if (captureState is CaptureState.Recording) {
                     notice = editBusyNotice
+                } else if (targets.size == 1) {
+                    val main = targets.first()
+                    val hasDraft = draftStore.load(main.file) != null
+                    if (hasDraft) {
+                        pendingRestore = main to draftStore.load(main.file)!!
+                    } else {
+                        openEditor(main, restore = false)
+                    }
                 } else {
+                    editorAutoRestore = false
+                    editorDraftMain = null
                     editingTargets = targets
                     editingPaths = ArrayList(targets.map { it.file.path })
                     screen = Screen.Editor
+                }
+            },
+            onOpenRecording = { recording ->
+                if (captureState is CaptureState.Recording) {
+                    notice = editBusyNotice
+                } else {
+                    playerTarget = recording
+                    screen = Screen.Player
                 }
             },
             editingDisabled = captureState is CaptureState.Recording,
             activeRecordingName = activeCaptureName,
             screenKey = libraryEntry,
             onImport = { documentLauncher.launch(arrayOf("audio/*")) },
+            drafts = remember(draftVersion) {
+                draftStore.all()
+            },
+            onOpenDraft = { draft ->
+                appScope.launch {
+                    val main = withContext(Dispatchers.IO) {
+                        library.recordings().firstOrNull {
+                            it.file.absolutePath == draft.mainSourcePath
+                        }
+                    }
+                    if (main != null) pendingRestore = main to draft
+                }
+            },
+            onDeleteDraft = { draft ->
+                appScope.launch {
+                    withContext(Dispatchers.IO) { draftStore.remove(draft.mainSourcePath) }
+                    draftVersion++
+                    notice = draftDeletedToast
+                }
+            },
         )
 
         Screen.Editor -> EditorScreen(
@@ -586,7 +691,40 @@ private fun DrecorderApp(
             )
             rows
         },
+            autoRestoreDraft = editorAutoRestore,
+            // Drafts are for single-recording edits only. A merge always exports
+            // a new file, so there is no half-finished edit to preserve.
+            draftStore = if (editorDraftMain != null) draftStore else null,
+            draftMainSource = editorDraftMain,
+            onDraftChanged = { draftVersion++ },
         )
+
+        Screen.Player -> {
+            val target = playerTarget
+            if (target == null) {
+                screen = Screen.Library
+            } else {
+                // The player is the editor without its tools: same waveform, same
+                // transport, no cut points, no export. No draft store either — a
+                // draft belongs to an editing session, and this is not one.
+                EditorScreen(
+                    recordings = listOf(target),
+                    playerMode = true,
+                    onBack = {
+                        libraryEntry++
+                        screen = Screen.Library
+                    },
+                    onEdit = {
+                        val draft = draftStore.load(target.file)
+                        if (draft != null) {
+                            pendingRestore = target to draft
+                        } else {
+                            openEditor(target, restore = false)
+                        }
+                    },
+                )
+            }
+        }
 
         Screen.Settings -> SettingsScreen(
             settings = settings,
@@ -713,6 +851,43 @@ private fun DrecorderApp(
                         val scope = pendingStartScope
                         pendingStartScope = null
                         scope?.let(::beginCapture)
+                    },
+                )
+            },
+        )
+    }
+
+    // Restore an edit draft: reached from the player's Edit button, the list's
+    // menu Edit, or a draft row. The three paths share this one decision.
+    pendingRestore?.let { (main, draft) ->
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text(stringResource(R.string.draft_restore_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.draft_restore_body,
+                        formatDuration(draft.durationMs),
+                    ),
+                )
+            },
+            confirmButton = {
+                TextActionButton(
+                    text = stringResource(R.string.draft_restore_confirm),
+                    onClick = { openEditor(main, restore = true) },
+                )
+            },
+            dismissButton = {
+                TextActionButton(
+                    text = stringResource(R.string.draft_restore_discard),
+                    onClick = {
+                        appScope.launch {
+                            withContext(Dispatchers.IO) {
+                                draftStore.remove(draft.mainSourcePath)
+                            }
+                            draftVersion++
+                            openEditor(main, restore = false)
+                        }
                     },
                 )
             },

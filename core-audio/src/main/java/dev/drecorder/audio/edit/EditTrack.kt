@@ -20,6 +20,14 @@ data class EditClip(
     val file: File,
     val startMs: Long,
     val endMs: Long,
+    val fade: FadeSpec = FadeSpec.NONE,
+    /**
+     * True when this clip used to be a separate cut point's right-hand piece,
+     * and the user later removed that cut point. The audio between the two
+     * pieces stays deleted — this flag only says the seam is no longer a cut
+     * point the user wants to see or pick.
+     */
+    val joinedFromLeft: Boolean = false,
 ) {
     val durationMs: Long get() = endMs - startMs
 
@@ -85,6 +93,10 @@ object EditTrack {
      * This is what "add a cut here" does. A cut is a boundary, not an object:
      * it exists exactly as long as the two clips it separates, and removing it
      * is joining them back ([removeCutAt]).
+     *
+     * A fade belongs to one end of the original clip: the head keeps its fade
+     * in, the tail keeps its fade out. Copying both to both halves would make a
+     * single whole-track fade turn into four fades the moment a cut is added.
      */
     fun cutAt(clips: List<EditClip>, outputMs: Long): List<EditClip> {
         val index = indexAt(clips, outputMs) ?: return clips
@@ -93,8 +105,15 @@ object EditTrack {
         val inside = outputMs - start
         // A cut on the very edge of a clip separates nothing.
         if (inside <= 0L || inside >= clip.durationMs) return clips
-        val left = clip.copy(endMs = clip.startMs + inside)
-        val right = clip.copy(startMs = clip.startMs + inside)
+        // The fade belongs to one end of the original clip: the head keeps
+        // fade-in, the tail keeps fade-out. Copying both to both halves turned
+        // one whole-track fade into four the moment a cut was added.
+        val head = clip.fade.copy(fadeOutMs = 0L).clampedTo(inside)
+        val tail = clip.fade.copy(fadeInMs = 0L).clampedTo(clip.durationMs - inside)
+        val left = clip.copy(endMs = clip.startMs + inside, fade = head)
+        // The new right half came from a cut the user still sees: it is not a
+        // seam that was later erased.
+        val right = clip.copy(startMs = clip.startMs + inside, fade = tail, joinedFromLeft = false)
         return clips.toMutableList().apply {
             removeAt(index)
             addAll(index, listOf(left, right))
@@ -125,15 +144,22 @@ object EditTrack {
                 result += clip
                 continue
             }
-            // The head of the clip survives.
+            // The head of the clip survives: keep fade-in, drop fade-out.
             val headEnd = (from - clipStart).coerceIn(0L, clip.durationMs)
             if (headEnd > 0L) {
-                result += clip.copy(endMs = clip.startMs + headEnd)
+                result += clip.copy(
+                    endMs = clip.startMs + headEnd,
+                    fade = clip.fade.copy(fadeOutMs = 0L).clampedTo(headEnd),
+                )
             }
-            // The tail survives.
+            // The tail survives: keep fade-out, drop fade-in.
             val tailStart = (to - clipStart).coerceIn(0L, clip.durationMs)
             if (tailStart < clip.durationMs) {
-                result += clip.copy(startMs = clip.startMs + tailStart)
+                val length = clip.durationMs - tailStart
+                result += clip.copy(
+                    startMs = clip.startMs + tailStart,
+                    fade = clip.fade.copy(fadeInMs = 0L).clampedTo(length),
+                )
             }
         }
         return result
@@ -154,9 +180,17 @@ object EditTrack {
             val head = (from - clipStart).coerceIn(0L, clip.durationMs)
             val tail = (to - clipStart).coerceIn(0L, clip.durationMs)
             if (tail > head) {
+                // A fade belongs to an end of the original clip: keep fade-in
+                // only when the kept piece starts at the clip's head, and
+                // fade-out only when it reaches the clip's tail.
+                val keptFade = FadeSpec(
+                    fadeInMs = if (head == 0L) clip.fade.fadeInMs else 0L,
+                    fadeOutMs = if (tail == clip.durationMs) clip.fade.fadeOutMs else 0L,
+                ).clampedTo(tail - head)
                 inside += clip.copy(
                     startMs = clip.startMs + head,
                     endMs = clip.startMs + tail,
+                    fade = keptFade,
                 )
             }
         }
@@ -225,6 +259,7 @@ object EditTrack {
         val index = seamIndexAt(clips, outputMs) ?: return false
         val left = clips[index]
         val right = clips[index + 1]
+        if (right.joinedFromLeft) return false
         return left.file == right.file && left.endMs == right.startMs
     }
 
@@ -238,11 +273,27 @@ object EditTrack {
      */
     fun removeCutAt(clips: List<EditClip>, outputMs: Long): List<EditClip> {
         val index = seamIndexAt(clips, outputMs) ?: return clips
-        if (!canJoinAt(clips, outputMs)) return clips
-        val joined = clips[index].copy(endMs = clips[index + 1].endMs)
+        val left = clips[index]
+        val right = clips[index + 1]
+        if (canJoinAt(clips, outputMs)) {
+            // Two halves of one continuous source stretch: they really can be
+            // one clip, so no marker is left behind.
+            val rejoined = FadeSpec(
+                fadeInMs = left.fade.fadeInMs,
+                fadeOutMs = right.fade.fadeOutMs,
+            ).clampedTo(left.durationMs + right.durationMs)
+            val joined = left.copy(endMs = right.endMs, fade = rejoined)
+            return clips.toMutableList().apply {
+                removeAt(index + 1)
+                set(index, joined)
+            }
+        }
+        if (right.joinedFromLeft) return clips
+        // A seam left by a deleted stretch (or a join of two different files):
+        // the audio the user deleted stays deleted, but the marker goes away.
+        val joined = right.copy(joinedFromLeft = true)
         return clips.toMutableList().apply {
-            removeAt(index + 1)
-            set(index, joined)
+            set(index + 1, joined)
         }
     }
 
@@ -334,9 +385,96 @@ object EditTrack {
         var cursor = 0L
         for (index in 0 until clips.size - 1) {
             cursor += clips[index].durationMs
-            points += cursor
+            if (!clips[index + 1].joinedFromLeft) points += cursor
         }
         return points
+    }
+
+    /**
+     * Applies a fade to the two ends of [outputMs]..[toMs] on the track.
+     *
+     * A stretch may be only part of a clip, so the clips at its two edges are
+     * split first: the fade then sits on exactly the piece the user picked and
+     * a later cut/delete keeps working the same way as before. The fades are
+     * clamped to the length of the clip they land on, so a fade longer than the
+     * picked stretch can never spill into neighbouring audio.
+     *
+     * Pass -1 for [fadeInMs] or [fadeOutMs] to leave that end unchanged, so
+     * fading one end never clears a fade already set on the other.
+     */
+    fun setFade(
+        clips: List<EditClip>,
+        fromMs: Long,
+        toMs: Long,
+        fadeInMs: Long,
+        fadeOutMs: Long,
+    ): List<EditClip> {
+        val from = minOf(fromMs, toMs)
+        val to = maxOf(fromMs, toMs)
+        if (to <= from) return clips
+        var result = cutAt(clips, from)
+        // The second cut is measured in output time, which did not move when the
+        // first clip was split in two.
+        result = cutAt(result, to)
+        if (result.isEmpty()) return clips
+        val startIndex = indexAt(result, from) ?: return clips
+        val endIndex = indexAt(result, to)
+        val endClipIndex = (endIndex ?: result.size) - 1
+        return result.mapIndexed { index, clip ->
+            // Both ends may land on the same clip (a picked stretch shorter
+            // than one clip); apply both so neither fade is lost.
+            var fade = clip.fade
+            var changed = false
+            val sameClip = startIndex == endClipIndex
+            if (index == startIndex && sameClip && fadeInMs >= 0L && fadeOutMs >= 0L) {
+                // Both requested together on one clip: fade-in keeps its full
+                // length and fade-out is capped to what is left over.
+                fade = FadeSpec(fadeInMs, fadeOutMs).clampedTo(clip.durationMs)
+                changed = true
+            } else {
+                if (index == startIndex && fadeInMs >= 0L) {
+                    // Cap against the fade-out that is already there: adding a
+                    // fade-in must never shrink the audio to full volume.
+                    fade = fade.copy(fadeInMs = fade.clampEnd(fadeInMs, true, clip.durationMs))
+                    changed = true
+                }
+                if (index == endClipIndex && fadeOutMs >= 0L) {
+                    fade = fade.copy(fadeOutMs = fade.clampEnd(fadeOutMs, false, clip.durationMs))
+                    changed = true
+                }
+            }
+            if (changed) clip.copy(fade = fade) else clip
+        }
+    }
+
+    /**
+     * How long a fade may be on one end of [fromMs]..[toMs].
+     *
+     * Not the length of the picked stretch: the two ends of a clip may not
+     * overlap, so whatever the *other* end already holds is no longer free. A
+     * picker that offered the full stretch would promise a fade-in of the whole
+     * clip and then quietly deliver zero when a fade-out was already there.
+     *
+     * The stretch is cut at both ends first, because a fade lands on the edge
+     * clip and that clip is what the model clamps against.
+     */
+    fun fadeRoomMs(
+        clips: List<EditClip>,
+        fromMs: Long,
+        toMs: Long,
+        fadeIn: Boolean,
+    ): Long {
+        val from = minOf(fromMs, toMs)
+        val to = maxOf(fromMs, toMs)
+        if (to <= from) return 0L
+        var result = cutAt(clips, from)
+        result = cutAt(result, to)
+        val startIndex = indexAt(result, from) ?: return 0L
+        val endIndex = indexAt(result, to)
+        val endClipIndex = (endIndex ?: result.size) - 1
+        val clipIndex = if (fadeIn) startIndex else endClipIndex
+        val clip = result.getOrNull(clipIndex) ?: return 0L
+        return clip.fade.availableFor(fadeIn, clip.durationMs)
     }
 
     /** Appends [added] to the end of the track. */
@@ -356,8 +494,10 @@ object EditTrack {
         if (inside >= clip.durationMs) {
             return clips.toMutableList().apply { addAll(index + 1, added) }
         }
-        val left = clip.copy(endMs = clip.startMs + inside)
-        val right = clip.copy(startMs = clip.startMs + inside)
+        val head = clip.fade.copy(fadeOutMs = 0L).clampedTo(inside)
+        val tail = clip.fade.copy(fadeInMs = 0L).clampedTo(clip.durationMs - inside)
+        val left = clip.copy(endMs = clip.startMs + inside, fade = head)
+        val right = clip.copy(startMs = clip.startMs + inside, fade = tail)
         return clips.toMutableList().apply {
             removeAt(index)
             addAll(index, listOf(left) + added + listOf(right))
@@ -378,7 +518,7 @@ object EditTrack {
                 SourceSpan(
                     file = clip.file,
                     durationMs = durationOf(clip.file),
-                    keep = listOf(KeepRange(clip.startMs, clip.endMs)),
+                    keep = listOf(KeepRange(clip.startMs, clip.endMs, clip.fade)),
                 )
             },
         )

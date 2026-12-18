@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- The faded preview uses media3's CompositionPlayer, whose Player API
+         is marked @UnstableApi/@ExperimentalApi. Opt in project-wide instead
+         of propagating the annotation through every Compose call site. -->
+    <issue id="UnsafeOptInUsageError">
+        <option name="opt-in" value="androidx.media3.common.util.UnstableApi,androidx.media3.common.util.ExperimentalApi" />
+    </issue>
+</lint>

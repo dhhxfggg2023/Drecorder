@@ -10,6 +10,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,15 +44,22 @@ fun SegmentActionsRow(
     segment: EditSegment?,
     enabled: Boolean,
     repeatEnabled: Boolean,
+    /** True when [segment] is the whole track implied by no explicit selection. */
+    implicitAll: Boolean = false,
     onDelete: () -> Unit,
     onKeepOnly: () -> Unit,
     onRepeat: () -> Unit,
+    onFadeIn: () -> Unit,
+    onFadeOut: () -> Unit,
+    fadeInCaption: String? = null,
+    fadeOutCaption: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val picked = segment ?: return
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = stringResource(
+            text = if (implicitAll) stringResource(R.string.editor_fade_whole_track)
+            else stringResource(
                 R.string.editor_segment_picked,
                 formatDuration(picked.startMs),
                 formatDuration(picked.endMs),
@@ -65,27 +74,45 @@ fun SegmentActionsRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (!implicitAll) {
+                CaptionIconButton(
+                    icon = Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.editor_segment_delete),
+                    caption = stringResource(R.string.editor_segment_delete),
+                    enabled = enabled,
+                    danger = true,
+                    onClick = onDelete,
+                )
+                CaptionIconButton(
+                    icon = Icons.Filled.ContentCut,
+                    contentDescription = stringResource(R.string.editor_segment_keep),
+                    caption = stringResource(R.string.editor_segment_keep),
+                    enabled = enabled,
+                    onClick = onKeepOnly,
+                )
+                CaptionIconButton(
+                    icon = Icons.Filled.ContentCopy,
+                    contentDescription = stringResource(R.string.editor_segment_repeat),
+                    caption = stringResource(R.string.editor_segment_repeat),
+                    enabled = enabled && repeatEnabled,
+                    onClick = onRepeat,
+                )
+            }
+            // Fade in / fade out work on any stretch: the whole track when no
+            // selection is made, or the picked stretch between two cut points.
             CaptionIconButton(
-                icon = Icons.Filled.Delete,
-                contentDescription = stringResource(R.string.editor_segment_delete),
-                caption = stringResource(R.string.editor_segment_delete),
+                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = stringResource(R.string.editor_fade_in),
+                caption = fadeInCaption ?: stringResource(R.string.editor_fade_in),
                 enabled = enabled,
-                danger = true,
-                onClick = onDelete,
+                onClick = onFadeIn,
             )
             CaptionIconButton(
-                icon = Icons.Filled.ContentCut,
-                contentDescription = stringResource(R.string.editor_segment_keep),
-                caption = stringResource(R.string.editor_segment_keep),
+                icon = Icons.AutoMirrored.Filled.VolumeDown,
+                contentDescription = stringResource(R.string.editor_fade_out),
+                caption = fadeOutCaption ?: stringResource(R.string.editor_fade_out),
                 enabled = enabled,
-                onClick = onKeepOnly,
-            )
-            CaptionIconButton(
-                icon = Icons.Filled.ContentCopy,
-                contentDescription = stringResource(R.string.editor_segment_repeat),
-                caption = stringResource(R.string.editor_segment_repeat),
-                enabled = enabled && repeatEnabled,
-                onClick = onRepeat,
+                onClick = onFadeOut,
             )
         }
     }

@@ -220,6 +220,23 @@ object PeaksCache {
     fun validate(file: File, source: File): String? = diagnoseMiss(file, source, VERSION)
 
     /**
+     * Deletes [file] when it no longer describes [source] at the current
+     * format version.
+     *
+     * A cache left on disk after a format bump is re-detected as a miss on
+     * every single open — it is read, refused, and the recording decoded from
+     * scratch again. Removing it once makes the rebuild a one-time cost
+     * instead of a permanent slowdown for every old recording
+     * (「以前版本的录音波形加载比最近的慢」).
+     *
+     * Returns true when a file was actually removed.
+     */
+    fun discardIfInvalid(file: File, source: File): Boolean {
+        if (diagnoseMiss(file, source) == null) return false
+        return runCatching { file.delete() }.getOrDefault(false)
+    }
+
+    /**
      * How much of [file]'s waveform is a flat line.
      *
      * A waveform of a recording that was bucketed correctly is almost never

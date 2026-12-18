@@ -1,17 +1,17 @@
 {
-    "versionCode": 28,
-    "versionName": "0.4.0",
+    "versionCode": 29,
+    "versionName": "0.4.1",
     "minSupportedVersionCode": 1,
-    "apkUrl": "https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.0/drecorder-0.4.0.apk",
+    "apkUrl": "https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.1/drecorder-0.4.1.apk",
     "mirrors": [
-        "https://ghfast.top/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.0/drecorder-0.4.0.apk",
-        "https://gh-proxy.com/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.0/drecorder-0.4.0.apk",
-        "https://ghproxy.net/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.0/drecorder-0.4.0.apk"
+        "https://ghfast.top/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.1/drecorder-0.4.1.apk",
+        "https://gh-proxy.com/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.1/drecorder-0.4.1.apk",
+        "https://ghproxy.net/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.1/drecorder-0.4.1.apk"
     ],
-    "sizeBytes": 53354368,
-    "sha256": "b613edd54601e5832e28d09873f16a7fcb5aa4b7f26e48e1c4db5ebd2ec2583b",
+    "sizeBytes": 53484500,
+    "sha256": "bbdd273d0cf3b3d44eed8a459dbef2cc11257215574440dfecb3886e366d1c07",
     "signingCertSha256": "4f070db7fd59b883e7ab771f88cda4bc80ce3b97e1defcf9e7faeab5a496a348",
-    "publishedAt": "2026-11-26T04:22:00Z",
-    "releaseNotes": "v0.4.0\n\n## 波形\n- 波形重做为**双色火柴棍**：外层暗色是这一列声音的峰值跨度，内层亮色是这一列的平均响度。峰值只说明「最响的那一下有多响」，平均响度才是「这里到底有多吵」\n- 每根火柴代表的时间从 40 ms 缩短到 20 ms（一屏 5 秒时），不再是一排稀疏的梳子\n- 时间线波形分辨率提升到与缓存同档，不再用一半的数据画图\n- 安静的录音自动放大到填满波形区（上限约 +36 dB），不再是一条细线\n- 分桶改为按页计算，长录音滚动更跟手；所有火柴合并成一次绘制\n\n## 修复\n- **长录音波形每隔两分钟空一段**：分段解码时窗口索引算错，音频被写到两倍位置并覆盖下一段。这是数据错误，不是真的没声音\n- 旧波形缓存自动失效并重建；启动时还会检查缓存是否损坏，损坏即重扫\n- 指定应用选择器现在会显示已选应用（图标+名称），可直接点掉；以前每次打开都是空白\n- 导入的音频在列表里不显示：导入支持的格式比列表扫描的格式多，文件写进去了却扫不到\n- 更新安装包不再无限堆积：下载前清空、安装后删除、启动时清扫历史残留\n- 修复打开长录音时因每段重复拷贝整条波形而造成的卡顿\n\n## 交互\n- 波形手势区扩大到整个编辑区，不再只限于中间那条波形带\n- 提示、导出进度、操作按钮改为浮层，出现时音轨不再上下跳动\n\n## 其它\n- core-audio 288 例、core-data 80 例单测全部通过；lint 0 error",
+    "publishedAt": "2026-12-18T08:50:00Z",
+    "releaseNotes": "v0.4.1\\n\\n## 新增\\n- **淡入 / 淡出**：选中一段后可用，预设 0.2s / 0.5s / 1s / 2s，另有整段与自定义；波形上以渐变遮罩标出。不选中则作用于整段首尾，再点可改时长或移除。\\n- **撤销**：顶栏「撤销」可逐步回退切点、淡入淡出、删除、只保留、重复、插入、合并顺序等编辑。\\n- **按播放头选中**：底部「选中」按钮以红线为基准选中所在片段，点波形片段也能直接选中。\\n- 草稿只在真正编辑后保存，未改动不再留下草稿。\\n\\n## 修复\\n- 切点后中间段试听失败：裁剪时间轴计算错误，现已修复。\\n- 删除切点：删掉中间片段后留下的接缝现在可以直接删除，两边保持已删除状态连续播放。\\n- 小片段选不上：点片段选中不再受切点半径抢占。\\n- 旧版录音波形加载慢：v2 旧缓存自动清理并在后台重算为 v3，迁移一次之后一直秒开。",
     "force": false
 }

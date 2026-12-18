@@ -31,7 +31,6 @@ import dev.drecorder.ui.UiPreferences
 import dev.drecorder.waveforms.WaveformPrecompute
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -51,11 +50,27 @@ import java.util.Locale
 class CaptureService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * Persist may be the last thing this process ever does. It runs on its own
+     * scope so service teardown cancelling [serviceScope] cannot strand it: a
+     * cancelled scope cannot launch even a NonCancellable child, and losing the
+     * silence marker / cached waveform is exactly the intermittent bug this
+     * scope retires.
+     */
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var engine: ProjectionCaptureEngine? = null
     private var overlay: CaptureOverlay? = null
 
     /** True once the finished session was persisted; finishing twice would duplicate it. */
-    private var completed = false
+    private val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * True once the service has begun its teardown. onTaskRemoved and onDestroy
+     * can both fire when the user swipes the app away; without this latch the
+     * writer would be closed twice and the session finished twice.
+     */
+    private val tearingDown = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** True between accepting a start request and the engine reporting it is up. */
     private var startInFlight = false
@@ -80,23 +95,54 @@ class CaptureService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * The user swiped the app off the recent-tasks list. The notification is
+     * gone but the recording is still live: stop it now so the current segment
+     * is sealed (muxer index written, encoder flushed) and persisted before the
+     * process dies. Wait for the close on a short-lived thread — stop() joins
+     * the capture worker, which cannot run on the main looper.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        tearDownForRemoval()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        tearDownForRemoval()
+        super.onDestroy()
+    }
+
+    /**
+     * Closes and persists the live session on the way out. Reached from both
+     * onTaskRemoved and onDestroy; the latch makes it run once. onDestroy still
+     * cancels the scope even if the latch was already taken by onTaskRemoved.
+     */
+    private fun tearDownForRemoval() {
         WaveformPrecompute.setCaptureActive(false)
         overlay?.hide()
         overlay = null
-        val stopping = engine
-        engine = null
-        serviceScope.cancel()
-        if (stopping != null) {
-            // The process may be going away, but the container still has to be
-            // closed or the file is unplayable. Off the main thread: the close
-            // joins the capture worker and flushes the encoder.
-            Thread({
-                val handle = runCatching { stopping.stop(StopReason.UserStop) }.getOrNull()
-                if (handle != null) persist(handle)
-            }, "drecorder-teardown").start()
+        if (tearingDown.compareAndSet(false, true)) {
+            val stopping = engine
+            engine = null
+            if (stopping != null) {
+                // The process may be going away, but the container still has to
+                // be closed or the file is unplayable. Off the main thread: the
+                // close joins the capture worker and flushes the encoder.
+                Thread({
+                    val handle = runCatching { stopping.stop(StopReason.UserStop) }.getOrNull()
+                    // completeSession is the single owner of persist + UI handoff.
+                    // Calling it here instead of persisting inline keeps the
+                    // completed latch authoritative no matter which entry ended
+                    // the session (user stop, revocation, or teardown).
+                    handle?.let { completeSession(it) }
+                }, "drecorder-teardown").start()
+            }
         }
-        super.onDestroy()
+        // Cancel the scope regardless of who won the teardown latch: onTaskRemoved
+        // and onDestroy can both fire, and the second one still owns scope cleanup.
+        // persistScope is independent, so the teardown thread's completeSession
+        // can still write the markers even after this cancellation.
+        serviceScope.cancel()
     }
 
     private fun startCapture(intent: Intent) {
@@ -108,7 +154,7 @@ class CaptureService : Service() {
             return
         }
         startInFlight = true
-        completed = false
+        completed.set(false)
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
         val resultData = IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent::class.java)
 
@@ -255,8 +301,7 @@ class CaptureService : Service() {
      * and the cached waveform, hands the handle to the UI and closes the service.
      */
     private fun completeSession(handle: RecordingHandle?) {
-        if (completed) return
-        completed = true
+        if (!completed.compareAndSet(false, true)) return
         WaveformPrecompute.setCaptureActive(false)
         CaptureSession.onFinished(handle)
         if (handle == null) {
@@ -268,12 +313,11 @@ class CaptureService : Service() {
         // that also drives the notification and the overlay, and a segmented
         // session writes them for every slice. Off the main thread.
         //
-        // Shutting down *after* the write, and on a scope the service cannot
-        // cancel: stopSelf() schedules onDestroy(), which cancels [serviceScope].
-        // Launched first and cancelled a moment later, the marker of a silent
-        // recording and the cached waveform were simply lost — intermittently,
-        // which is the worst way for a bug to present.
-        serviceScope.launch(NonCancellable + Dispatchers.IO) {
+        // [persistScope] is deliberately independent of [serviceScope]: teardown
+        // (onTaskRemoved / onDestroy) cancels the latter, and a cancelled scope
+        // cannot launch even a NonCancellable child. Using persistScope is what
+        // guarantees the markers land even when the service is going away.
+        persistScope.launch {
             runCatching { persist(handle) }
             shutdown()
         }

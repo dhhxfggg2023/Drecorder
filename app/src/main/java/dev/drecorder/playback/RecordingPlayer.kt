@@ -45,12 +45,17 @@ class RecordingPlayer(context: Context) {
         player.addListener(listener)
     }
 
-    /** Returns false when the file cannot even be handed to the player. */
-    fun play(file: File): Boolean {
+    /**
+     * Starts [file] at [fromMs]. ExoPlayer remembers a seek issued before
+     * preparation, so a position picked on the waveform while paused is honoured
+     * when playback starts instead of silently restarting from zero.
+     */
+    fun play(file: File, fromMs: Long = 0L): Boolean {
         if (!file.isFile) return false
         return runCatching {
             player.setMediaItem(MediaItem.fromUri(file.toURI().toString()))
             player.prepare()
+            if (fromMs > 0L) player.seekTo(fromMs)
             player.play()
         }.isSuccess
     }

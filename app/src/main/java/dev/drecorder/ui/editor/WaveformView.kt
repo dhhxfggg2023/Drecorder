@@ -42,6 +42,7 @@ import dev.drecorder.audio.edit.ColumnPageCache
 import dev.drecorder.audio.edit.EditFollow
 import dev.drecorder.audio.edit.EditMarkers
 import dev.drecorder.audio.edit.EditSegment
+import dev.drecorder.audio.edit.FadeSpec
 import dev.drecorder.audio.edit.PeakData
 import dev.drecorder.audio.edit.WaveformBins
 import dev.drecorder.audio.edit.WaveformColumns
@@ -121,6 +122,9 @@ fun WaveformView(
     /** The stretch the user has picked, drawn as a highlight under the audio. */
     selectedRange: EditSegment? = null,
     selectionColor: Color = Color(0x553D7EFF),
+    /** Fades to draw, in track time: (startMs, endMs, fade). */
+    fades: List<Triple<Long, Long, FadeSpec>> = emptyList(),
+    fadeColor: Color = Color(0xFF00BFA5),
 ) {
     val textMeasurer = rememberTextMeasurer()
     var widthPx by remember { mutableIntStateOf(0) }
@@ -402,6 +406,37 @@ fun WaveformView(
                 }
             }
 
+            // --- fade envelopes: only the faded span is tinted, as a smooth
+            // alpha gradient; the rest of the waveform stays unmarked ---
+            for ((start, end, fade) in fades) {
+                if (!fade.active || end <= start) continue
+                val clipLeft = msToX(start, size.width, startMs, spanMs)
+                val clipRight = msToX(end, size.width, startMs, spanMs)
+                val clipPx = clipRight - clipLeft
+                if (clipPx <= 0f || clipRight < 0f || clipLeft > size.width) continue
+                val inWidth = (fade.fadeInMs.toFloat() / (end - start)) * clipPx
+                val outWidth = (fade.fadeOutMs.toFloat() / (end - start)) * clipPx
+                if (fade.fadeInMs > 0L) {
+                    drawFadeGradient(clipLeft, inWidth, waveTop, waveBottom, fadeColor, fadeIn = true)
+                }
+                if (fade.fadeOutMs > 0L) {
+                    drawFadeGradient(clipRight - outWidth, outWidth, waveTop, waveBottom, fadeColor, fadeIn = false)
+                }
+                // When the two fades fill the whole clip their gradients meet
+                // in the middle with no full-volume stretch between them. Mark
+                // that seam in blue so the filled state reads at a glance.
+                val inEnd = clipLeft + inWidth
+                val outStart = clipRight - outWidth
+                if (fade.fadeInMs > 0L && fade.fadeOutMs > 0L &&
+                    fade.fadeInMs + fade.fadeOutMs >= end - start) {
+                    drawLine(
+                        color = waveColor,
+                        start = Offset(inEnd, waveTop),
+                        end = Offset(inEnd, waveBottom),
+                        strokeWidth = 2.dp.toPx(),
+                    )
+                }
+            }
             // There is no "removed stretch" overlay any more: the editor's track
             // is a list of clips (EditTrack), so a deleted stretch is not
             // in the track at all and its greyed-out, struck-through ghost below
@@ -515,6 +550,38 @@ private const val FLING_MIN_SPEED_PX_PER_S = 120f
  *
  * Pure drawing: the column data and the shift are computed by the caller.
  */
+private fun DrawScope.drawFadeGradient(
+    x: Float,
+    width: Float,
+    top: Float,
+    bottom: Float,
+    color: Color,
+    fadeIn: Boolean,
+) {
+    if (width <= 0f) return
+    val clippedX = x.coerceAtLeast(0f)
+    val clippedRight = (x + width).coerceAtMost(size.width)
+    if (clippedRight <= clippedX) return
+    // LinearGradient gives a smooth ramp across the exact fade duration;
+    // stepped rectangles made a 0.5 s fade look like a row of blocks.
+    // The tint tracks the level: transparent where the sound is silent and
+    // strongest where it is at full volume. A fade-in therefore runs
+    // transparent -> opaque along x; a fade-out is its mirror, opaque ->
+    // transparent, so the two ramps lean in opposite directions.
+    val brush = androidx.compose.ui.graphics.Brush.linearGradient(
+        colors = listOf(
+            color.copy(alpha = if (fadeIn) 0f else 0.5f),
+            color.copy(alpha = if (fadeIn) 0.5f else 0f),
+        ),
+        start = Offset(x, 0f),
+        end = Offset(x + width, 0f),
+    )
+    drawRect(
+        brush = brush,
+        topLeft = Offset(clippedX, top),
+        size = Size(clippedRight - clippedX, bottom - top),
+    )
+}
 private fun DrawScope.drawEnvelope(
     columns: WaveformColumns,
     shiftPx: Float,
@@ -756,5 +823,3 @@ internal fun formatClock(ms: Long): String {
 
 /** How many laid-out ruler labels are kept before the cache is thrown away. */
 private const val MAX_RULER_LABELS = 512
-
-

@@ -155,7 +155,15 @@
     <string name="library_merge">合并</string>
     <string name="library_merge_need_two">至少选择两条录音才能合并</string>
     <string name="library_edited_badge">已编辑</string>
+    <string name="library_draft_badge">草稿</string>
+    <string name="library_delete_draft">删除草稿</string>
     <string name="library_edit_busy">正在录制，暂时不能编辑录音</string>
+
+    <string name="draft_restore_title">恢复编辑草稿？</string>
+    <string name="draft_restore_body">这条录音有上次未完成的编辑（%1$s）。恢复后可以从上次停下的地方继续。</string>
+    <string name="draft_restore_confirm">恢复草稿</string>
+    <string name="draft_restore_discard">丢弃草稿，从头开始</string>
+    <string name="draft_deleted">草稿已删除</string>
     <string name="editor_title">编辑录音</string>
     <string name="editor_title_merged">合并 %1$d 段录音</string>
     <string name="editor_export">导出</string>
@@ -175,7 +183,10 @@
     <string name="editor_mismatch_channels">声道数不同：%1$d 与 %2$d</string>
     <string name="editor_marker_picked">已选中 %1$s，点右侧按钮可以删除。</string>
     <string name="editor_marker_add">加切点</string>
+    <string name="editor_select_at_playhead">选中</string>
     <string name="editor_marker_deleted">已删除切点</string>
+    <string name="editor_undo">撤销</string>
+    <string name="editor_undo_done">已撤销上一步</string>
     <string name="editor_marker_delete">删除切点 %1$s</string>
     <string name="editor_merge_order">合并顺序（从上往下依次播放）</string>
     <string name="editor_order">合并顺序</string>
@@ -185,6 +196,29 @@
     <string name="editor_order_source_from">同一录音的另一段，从 %1$s 起</string>
     <string name="editor_marker_not_joinable">这个接缝两边不是同一处音频（中间删过东西，或本来就是两段录音），接不起来。</string>
     <string name="editor_cut_needs_room">这个位置不能加切点：已经是一处切点，或者落在录音外面。</string>
+    <string name="editor_fade_in">淡入</string>
+    <string name="editor_fade_out">淡出</string>
+    <string name="editor_fade_whole_track">对整段录音应用淡入淡出</string>
+    <string name="editor_fade_in_title">淡入时长</string>
+    <string name="editor_fade_out_title">淡出时长</string>
+    <string name="editor_fade_confirm">%1$s %2$s</string>
+    <string name="editor_fade_in_short">淡入</string>
+    <string name="editor_fade_out_short">淡出</string>
+    <string name="editor_fade_pick_title">淡入淡出时长</string>
+    <string name="editor_fade_pick_body_in">在开头做淡入处理。</string>
+    <string name="editor_fade_pick_body_out">在结尾做淡出处理。</string>
+    <string name="editor_fade_presets">%1$s / %2$s / %3$s / %4$s</string>
+    <string name="editor_fade_whole">整段（%1$s）</string>
+    <string name="editor_fade_custom">自定义（秒）</string>
+    <string name="editor_fade_clear_in">移除淡入</string>
+    <string name="editor_fade_clear_out">移除淡出</string>
+    <string name="editor_fade_applied_in">已应用淡入</string>
+    <string name="editor_fade_applied_out">已应用淡出</string>
+    <string name="editor_fade_removed_in">已移除淡入</string>
+    <string name="editor_fade_removed_out">已移除淡出</string>
+    <string name="editor_fade_too_long">淡入淡出时长不能超过选区长度</string>
+    <string name="editor_fade_limited">已缩短至 %1$s，以适配片段长度</string>
+    <string name="editor_fade_no_room">另一端已经占满整段，先把另一端缩短才能在这里设置。</string>
     <string name="editor_segment_picked">已选 %1$s – %2$s（%3$s）</string>
     <string name="editor_segment_delete">删除</string>
     <string name="editor_segment_keep">只保留</string>
@@ -195,11 +229,11 @@
     <string name="editor_insert_none">没有其他录音可以插入</string>
     <string name="editor_insert_entry">%1$s（%2$s）</string>
     <string name="editor_delete_confirm_title">删掉这一段？</string>
-    <string name="editor_delete_confirm_body">%1$s – %2$s（%3$s）将被删掉，删掉之后不能撤销。</string>
+    <string name="editor_delete_confirm_body">%1$s – %2$s（%3$s）将被删掉。删掉后可以用顶栏的「撤销」找回。</string>
     <string name="editor_keep_only_confirm_title">只保留这一段？</string>
-    <string name="editor_keep_only_confirm_body">除 %1$s – %2$s（%3$s）以外的录音都会被删掉，删掉之后不能撤销。</string>
+    <string name="editor_keep_only_confirm_body">除 %1$s – %2$s（%3$s）以外的录音都会被删掉。删掉后可以用顶栏的「撤销」找回。</string>
     <string name="editor_repeat_confirm_title">重复这一段？</string>
-    <string name="editor_repeat_confirm_body">%1$s – %2$s（%3$s）会被再播一遍。录制时间只有一份，重复只在编辑结果里；这一项同样不能撤销。</string>
+    <string name="editor_repeat_confirm_body">%1$s – %2$s（%3$s）会被再播一遍。录制时间只有一份，重复只在编辑结果里；这一项同样可以用「撤销」找回。</string>
     <string name="editor_select_need_markers">先加一个切点，再点它旁边那段来选中</string>
     <string name="editor_export_title">导出</string>
     <string name="editor_export_body_new">把编辑结果存成一条新的录音，原录音不动。</string>
@@ -280,4 +314,3 @@
     <string name="settings_group_app">应用</string>
     <string name="settings_group_about">关于</string>
 </resources>
-

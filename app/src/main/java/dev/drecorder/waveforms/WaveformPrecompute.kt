@@ -87,8 +87,18 @@ object WaveformPrecompute {
             cacheHooks = PeaksCacheHooks(app.filesDir),
         )
         val needing = withContext(Dispatchers.IO) {
-            library.recordings().map { it.file }.filter { file ->
+            val all = library.recordings().map { it.file }
+            android.util.Log.i(
+                "DrecorderWaveform",
+                "precompute scan " + all.size + " recordings in " + directory.absolutePath,
+            )
+            all.filter { file ->
                 val cacheFile = PeaksCache.fileFor(file, app.filesDir)
+                // A cache at an old format version (or describing another file)
+                // is refused on every open. Delete it now so the rebuild below
+                // is a one-time migration rather than a permanent full decode
+                // on each visit to an old recording.
+                PeaksCache.discardIfInvalid(cacheFile, file)
                 val cached = PeaksCache.read(cacheFile, file)
                     ?: return@filter true
                 // A cache whose waveform is mostly a flat line is the damage the
@@ -99,6 +109,10 @@ object WaveformPrecompute {
                 PeaksCache.silentFraction(cached)
             }
         }
+        android.util.Log.i(
+            "DrecorderWaveform",
+            "precompute queue " + needing.size + " needing rebuild",
+        )
         if (needing.isEmpty()) return
         mutex.withLock { pending.addAll(needing) }
         startWorker(app)
@@ -149,6 +163,10 @@ object WaveformPrecompute {
         }
         currentCancel = null
         if (result is PeakDecoder.Result.Success && !cancelled.get()) {
+            android.util.Log.i(
+                "DrecorderWaveform",
+                "precompute rebuilt " + file.name + " in " + result.data.bucketCount + " buckets",
+            )
             withContext(Dispatchers.IO) {
                 runCatching {
                     PeaksCache.write(PeaksCache.fileFor(file, app.filesDir), result.data, file)

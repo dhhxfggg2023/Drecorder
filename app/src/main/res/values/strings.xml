@@ -155,7 +155,15 @@
     <string name="library_merge">Merge</string>
     <string name="library_merge_need_two">Select at least two recordings to merge</string>
     <string name="library_edited_badge">Edited</string>
+    <string name="library_draft_badge">Draft</string>
+    <string name="library_delete_draft">Delete draft</string>
     <string name="library_edit_busy">A recording is running, editing is not available right now</string>
+
+    <string name="draft_restore_title">Restore edit draft?</string>
+    <string name="draft_restore_body">This recording has an unfinished edit from last time (%1$s). Restoring picks up where you left off.</string>
+    <string name="draft_restore_confirm">Restore draft</string>
+    <string name="draft_restore_discard">Discard and start fresh</string>
+    <string name="draft_deleted">Draft deleted</string>
     <string name="editor_title">Edit recording</string>
     <string name="editor_title_merged">Merge of %1$d recordings</string>
     <string name="editor_export">Export</string>
@@ -175,7 +183,10 @@
     <string name="editor_mismatch_channels">different channel count: %1$d vs %2$d</string>
     <string name="editor_marker_picked">%1$s selected. Use the button on the right to remove it.</string>
     <string name="editor_marker_add">Add cut</string>
+    <string name="editor_select_at_playhead">Select here</string>
     <string name="editor_marker_deleted">Cut point removed</string>
+    <string name="editor_undo">Undo</string>
+    <string name="editor_undo_done">Undid the last step</string>
     <string name="editor_marker_delete">Remove cut point %1$s</string>
     <string name="editor_merge_order">Merge order (played top to bottom)</string>
     <string name="editor_order">Order</string>
@@ -185,6 +196,29 @@
     <string name="editor_order_source_from">Another stretch of the same recording, from %1$s</string>
     <string name="editor_marker_not_joinable">The two sides of this join are not the same audio (something was deleted between them, or they were never one recording). They cannot be joined.</string>
     <string name="editor_cut_needs_room">No cut can go here: it is already a cut point, or it falls outside the recording.</string>
+    <string name="editor_fade_in">Fade in</string>
+    <string name="editor_fade_out">Fade out</string>
+    <string name="editor_fade_whole_track">Apply fade to the whole recording</string>
+    <string name="editor_fade_in_title">Fade in duration</string>
+    <string name="editor_fade_out_title">Fade out duration</string>
+    <string name="editor_fade_confirm">%1$s for %2$s</string>
+    <string name="editor_fade_in_short">fade in</string>
+    <string name="editor_fade_out_short">fade out</string>
+    <string name="editor_fade_pick_title">Fade duration</string>
+    <string name="editor_fade_pick_body_in">Apply a fade-in at the start.</string>
+    <string name="editor_fade_pick_body_out">Apply a fade-out at the end.</string>
+    <string name="editor_fade_presets">%1$s / %2$s / %3$s / %4$s</string>
+    <string name="editor_fade_whole">Whole clip (%1$s)</string>
+    <string name="editor_fade_custom">Custom (seconds)</string>
+    <string name="editor_fade_clear_in">Remove fade-in</string>
+    <string name="editor_fade_clear_out">Remove fade-out</string>
+    <string name="editor_fade_applied_in">Fade-in applied</string>
+    <string name="editor_fade_applied_out">Fade-out applied</string>
+    <string name="editor_fade_removed_in">Fade-in removed</string>
+    <string name="editor_fade_removed_out">Fade-out removed</string>
+    <string name="editor_fade_too_long">Fade cannot be longer than the selected stretch</string>
+    <string name="editor_fade_limited">Limited to %1$s to fit the clip</string>
+    <string name="editor_fade_no_room">The other end already fills the clip. Shorten it to set this one.</string>
     <string name="editor_segment_picked">%1$s – %2$s (%3$s) selected</string>
     <string name="editor_segment_delete">Delete</string>
     <string name="editor_segment_keep">Keep only this</string>
@@ -195,11 +229,11 @@
     <string name="editor_insert_none">No other recordings to insert</string>
     <string name="editor_insert_entry">%1$s (%2$s)</string>
     <string name="editor_delete_confirm_title">Delete this stretch?</string>
-    <string name="editor_delete_confirm_body">%1$s – %2$s (%3$s) will be deleted. This cannot be undone.</string>
+    <string name="editor_delete_confirm_body">%1$s – %2$s (%3$s) will be deleted. You can bring it back with Undo in the top bar.</string>
     <string name="editor_keep_only_confirm_title">Keep only this stretch?</string>
-    <string name="editor_keep_only_confirm_body">Everything outside %1$s – %2$s (%3$s) will be deleted. This cannot be undone.</string>
+    <string name="editor_keep_only_confirm_body">Everything outside %1$s – %2$s (%3$s) will be deleted. You can bring it back with Undo in the top bar.</string>
     <string name="editor_repeat_confirm_title">Repeat this stretch?</string>
-    <string name="editor_repeat_confirm_body">%1$s – %2$s (%3$s) will play a second time. The recorded audio exists once; the repeat only exists in the edit, and it cannot be undone either.</string>
+    <string name="editor_repeat_confirm_body">%1$s – %2$s (%3$s) will play a second time. The recorded audio exists once; the repeat only exists in the edit, and it can be taken back with Undo too.</string>
     <string name="editor_select_need_markers">Add a cut point first, then tap the stretch next to it</string>
     <string name="editor_export_title">Export</string>
     <string name="editor_export_body_new">Save the edit as a new recording. The original stays untouched.</string>
@@ -288,4 +322,3 @@
     <string name="settings_group_app">App</string>
     <string name="settings_group_about">About</string>
 </resources>
-

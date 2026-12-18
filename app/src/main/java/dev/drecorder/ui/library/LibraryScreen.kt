@@ -79,6 +79,7 @@ import dev.drecorder.capture.RecordSettings
 import dev.drecorder.data.DerivedMarker
 import dev.drecorder.data.Recording
 import dev.drecorder.data.RecordingLibrary
+import dev.drecorder.audio.edit.EditDraft
 import dev.drecorder.data.SilentMarker
 import dev.drecorder.data.formatDuration
 import dev.drecorder.data.formatSize
@@ -122,6 +123,14 @@ fun LibraryScreen(
     /** Changes every time the screen is entered, so a stale list cannot survive. */
     screenKey: Int = 0,
     onImport: () -> Unit = {},
+    /** Saved edit drafts; one row is shown per draft, beside its main recording. */
+    drafts: List<EditDraft> = emptyList(),
+    /** Open a draft row (the host shows the restore dialog). */
+    onOpenDraft: (EditDraft) -> Unit = {},
+    /** Delete a draft row without touching its main recording. */
+    onDeleteDraft: (EditDraft) -> Unit = {},
+    /** Open a recording row: the host shows the full-screen player. */
+    onOpenRecording: (Recording) -> Unit = {},
 ) {
     val context = LocalContext.current
     // Reads text through the resources rather than the context, so a language
@@ -368,13 +377,13 @@ fun LibraryScreen(
                                 }
                             },
                             onOpen = {
-                                // A recording opens the editor, which is where it
-                                // is played: the library is a list, not a player
-                                // (m00678).
+                                // A recording opens the full-screen player. The
+                                // editor is a separate action (the menu), so
+                                // listening and editing are no longer the same tap.
                                 if (editingDisabled) {
                                     notify(editBusy)
                                 } else {
-                                    onEdit(listOf(recording))
+                                    onOpenRecording(recording)
                                 }
                             },
                             onShare = {
@@ -406,6 +415,17 @@ fun LibraryScreen(
                             },
                             onDelete = { pendingDelete = recording },
                             editingDisabled = editingDisabled,
+                        )
+                    }
+                    // One row per draft, beside its main recording. The draft is
+                    // only an edit plan; it never duplicates or moves audio.
+                    items(items = drafts, key = { "draft:" + it.mainSourcePath }) { draft ->
+                        val main = recordings.firstOrNull { it.file.absolutePath == draft.mainSourcePath }
+                        DraftRow(
+                            draft = draft,
+                            mainTitle = main?.let { recordingTitle(it) } ?: File(draft.mainSourcePath).name,
+                            onClick = { onOpenDraft(draft) },
+                            onDelete = { onDeleteDraft(draft) },
                         )
                     }
                 }
@@ -731,7 +751,97 @@ private fun RecordingRow(
     }
 }
 
-/** A small rounded label: silent / edited. */
+/**
+ * A draft row: an edit plan anchored to a main recording. It carries no audio of
+ * its own, so it shows the edited length and a "draft" badge, and tapping it asks
+ * the host to restore the edit. Deleting it removes only the draft, never the
+ * recording its clips point at.
+ */
+@Composable
+private fun DraftRow(
+    draft: EditDraft,
+    mainTitle: String,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuVisible by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    Card(
+        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconTile(
+                icon = Icons.Filled.ContentCut,
+                size = 48.dp,
+                tint = scheme.onTertiaryContainer,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = mainTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = formatDuration(draft.durationMs),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Badge(
+                        text = stringResource(R.string.library_draft_badge),
+                        container = scheme.tertiaryContainer,
+                        content = scheme.onTertiaryContainer,
+                    )
+                }
+            }
+            Box {
+                IconButton(onClick = { menuVisible = true }) {
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = stringResource(R.string.library_more),
+                        tint = scheme.onSurfaceVariant,
+                    )
+                }
+                DropdownMenu(expanded = menuVisible, onDismissRequest = { menuVisible = false }) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(R.string.library_delete_draft),
+                                color = scheme.error,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = null,
+                                tint = scheme.error,
+                            )
+                        },
+                        onClick = { menuVisible = false; onDelete() },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A small rounded label: silent / edited / draft. */
 @Composable
 private fun Badge(text: String, container: Color, content: Color) {
     Box(
