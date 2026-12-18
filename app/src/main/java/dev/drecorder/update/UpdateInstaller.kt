@@ -214,11 +214,14 @@ class UpdateInstaller(private val context: Context) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val started = runCatching { appContext.startActivity(intent) }.isSuccess
-        // The package has been handed over; the copy on disk is dead weight from
-        // this moment on, whether the user completes the install or cancels it.
-        if (started) storage.afterInstallStarted(apk)
-        return started
+        // Do NOT delete the APK here. startActivity() only hands the intent to
+        // the system installer; the installer reads the content:// URI *after*
+        // this call returns. Deleting the file at that moment made the installer
+        // open an empty/partial file and report "解析软件包时出现问题" even
+        // though the downloaded APK was valid (verified by hash + certificate).
+        // The verified file is now left in place and cleaned up by the next
+        // begin()/sweepLeftovers(), which run before any subsequent download.
+        return runCatching { appContext.startActivity(intent) }.isSuccess
     }
 
     /** Sends the user to the per-app "install unknown apps" screen. */

@@ -32,7 +32,6 @@ class UpdateStorage(context: Context) {
 
     fun discard(file: File) = files.discard(file)
 
-    fun afterInstallStarted(apk: File) = files.afterInstallStarted(apk)
 
     private companion object {
         /** The subfolder of Downloads the update flow owns; nothing else writes here. */

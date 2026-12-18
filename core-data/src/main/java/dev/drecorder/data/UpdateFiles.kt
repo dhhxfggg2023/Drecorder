@@ -83,16 +83,6 @@ class UpdateFiles(private val directory: File) {
         runCatching { file.delete() }
     }
 
-    /**
-     * Removes [apk] once the system installer has been given it.
-     *
-     * Both outcomes — installed, or the user cancelled — leave the file useless.
-     */
-    fun afterInstallStarted(apk: File) {
-        runCatching { apk.delete() }
-        sweep(keep = null)
-    }
-
     /** Every file currently in the folder, for diagnostics. */
     fun contents(): List<File> =
         directory.listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
