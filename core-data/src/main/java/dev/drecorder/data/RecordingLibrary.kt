@@ -249,8 +249,8 @@ internal fun String.isRecordingExtension(): Boolean {
 /**
  * Whether this name belongs to an export that has not finished writing.
  *
- * `EditOutputNaming.temporaryFileFor` keeps the recording extension (the muxer
- * picks the container from it) and puts a `.tmp` marker in the stem, so this is
- * the only thing that tells a half-written export from a recording.
+ * `EditOutputNaming.temporaryFileFor` uses the export's `.m4a` extension (the
+ * muxer picks the container from it) and puts a `.tmp` marker in the stem, so this
+ * is the only thing that tells a half-written export from a recording.
  */
 internal fun String.isInProgressExport(): Boolean = contains(".tmp.", ignoreCase = true)

@@ -15,13 +15,14 @@ object EditOutputNaming {
      * The n-th derived name for [sourceName], e.g. `talk-20261020.m4a` and
      * `talk-20261020-edit-1.m4a`.
      *
-     * The extension of the source is preserved so a WAV recording stays a WAV.
+     * media3's Transformer writes an MP4 container by default (InAppMp4Muxer),
+     * whatever the source was. The output extension has to follow the container
+     * that is actually written, not the source: keeping a `.wav` source's name
+     * produced a `.wav` file full of MP4 bytes that no player could open.
      */
     fun derivedName(sourceName: String, index: Int): String {
         val base = sourceName.substringBeforeLast('.')
-        val extension = sourceName.substringAfterLast('.', "")
-        val stem = "$base-edit-$index"
-        return if (extension.isEmpty()) stem else "$stem.$extension"
+        return "$base-edit-$index.m4a"
     }
 
     /**
