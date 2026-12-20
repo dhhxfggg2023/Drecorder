@@ -1,17 +1,17 @@
 {
-    "versionCode": 30,
-    "versionName": "0.4.2",
+    "versionCode": 31,
+    "versionName": "0.4.3",
     "minSupportedVersionCode": 1,
-    "apkUrl": "https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.2/drecorder-0.4.2.apk",
+    "apkUrl": "https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.3/drecorder-0.4.3.apk",
     "mirrors": [
-        "https://ghfast.top/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.2/drecorder-0.4.2.apk",
-        "https://gh-proxy.com/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.2/drecorder-0.4.2.apk",
-        "https://ghproxy.net/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.2/drecorder-0.4.2.apk"
+        "https://ghfast.top/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.3/drecorder-0.4.3.apk",
+        "https://gh-proxy.com/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.3/drecorder-0.4.3.apk",
+        "https://ghproxy.net/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.3/drecorder-0.4.3.apk"
     ],
-    "sizeBytes": 5068833,
-    "sha256": "26ec589da070120ebeb8ec444cfa5ac20aa0ae3571ffe8aaf287b3fce95d0378",
+    "sizeBytes": 4986913,
+    "sha256": "700514d6a0353d38cd7bc765d123e3611d2af62a367ec38da17608be248c2644",
     "signingCertSha256": "4f070db7fd59b883e7ab771f88cda4bc80ce3b97e1defcf9e7faeab5a496a348",
-    "publishedAt": "2026-12-18T10:25:00Z",
-    "releaseNotes": "v0.4.2\n\n## 重要：如果之前更新失败，请重新下载安装\n- v0.4.0 / v0.4.1 的应用内更新有一个 bug：下载完成后安装包被提前删除，导致系统安装器报「解析软件包时出现问题」。如果你在这两个版本上通过应用内更新失败过，请更新到 0.4.2 后重新走一遍应用内更新（或重新下载安装），本版本已修复。\n\n## 变化\n- APK 体积从约 50 MB 缩减到约 5 MB：开启 R8 代码与资源压缩，剔除未使用的代码与图标，功能与视觉不变。\n- 修复应用内更新报「解析出错」：下载的文件在交给系统安装器后被提前删除，安装器读到空文件。\n\n## 新增（0.4.1）\n- 淡入 / 淡出：预设 0.2s / 0.5s / 1s / 2s 与自定义，波形渐变遮罩，试听与导出生效。\n- 撤销：顶栏逐步回退所有编辑。\n- 按播放头选中；草稿只在真正编辑后保存。\n\n## 修复（0.4.1）\n- 切点后中间段试听失败。\n- 删除切点让两边连续（音频不变）。\n- 小片段选不上。\n- 旧版录音波形缓存自动迁移，不再每次全量解码。",
+    "publishedAt": "2026-12-20T14:02:05Z",
+    "releaseNotes": "v0.4.3\n\n## 修复\n- 淡入 / 淡出在试听时不生效：试听改用 ExoPlayer 挂载音频处理器，现在试听能听到首尾渐变（导出一直正常）。\n- 以 .wav 源导出时文件名与容器不符、导出文件无法播放：统一输出 .m4a。",
     "force": false
 }
