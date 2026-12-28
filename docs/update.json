@@ -1,17 +1,17 @@
 {
-    "versionCode": 31,
-    "versionName": "0.4.3",
-    "minSupportedVersionCode": 1,
-    "apkUrl": "https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.3/drecorder-0.4.3.apk",
-    "mirrors": [
-        "https://ghfast.top/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.3/drecorder-0.4.3.apk",
-        "https://gh-proxy.com/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.3/drecorder-0.4.3.apk",
-        "https://ghproxy.net/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.3/drecorder-0.4.3.apk"
-    ],
-    "sizeBytes": 4986913,
-    "sha256": "700514d6a0353d38cd7bc765d123e3611d2af62a367ec38da17608be248c2644",
-    "signingCertSha256": "4f070db7fd59b883e7ab771f88cda4bc80ce3b97e1defcf9e7faeab5a496a348",
-    "publishedAt": "2026-12-20T14:02:05Z",
-    "releaseNotes": "v0.4.3\n\n## 修复\n- 淡入 / 淡出在试听时不生效：试听改用 ExoPlayer 挂载音频处理器，现在试听能听到首尾渐变（导出一直正常）。\n- 以 .wav 源导出时文件名与容器不符、导出文件无法播放：统一输出 .m4a。",
-    "force": false
+    "versionCode":  32,
+    "versionName":  "0.4.4",
+    "minSupportedVersionCode":  1,
+    "apkUrl":  "https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.4/drecorder-0.4.4.apk",
+    "mirrors":  [
+                    "https://ghfast.top/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.4/drecorder-0.4.4.apk",
+                    "https://gh-proxy.com/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.4/drecorder-0.4.4.apk",
+                    "https://ghproxy.net/https://github.com/dhhxfggg2023/Drecorder/releases/download/v0.4.4/drecorder-0.4.4.apk"
+                ],
+    "sizeBytes":  5045233,
+    "sha256":  "fa5576cd5bbbd23e278dff92a24121f0d34cc85aedaa0517bb8aacde965135c4",
+    "signingCertSha256":  "4f070db7fd59b883e7ab771f88cda4bc80ce3b97e1defcf9e7faeab5a496a348",
+    "publishedAt":  "2026-12-28T07:48:12Z",
+    "releaseNotes":  "v0.4.4\n\n## 新增\n- 编辑页新增「音量增益」：入口在「淡入 / 淡出」旁，支持 -12.0 ~ +12.0 dB（步进 0.1 dB）或 0.25× ~ 4.00×（步进 0.01×），含滑杆、预设与微调按钮；不选区间作用于整段，选中只调选区，实时试听、一键恢复原始音量，可撤销。\n- 「设置 → 音频质量」新增「增益单位」：分贝（dB，默认）或倍率（×），切换显示单位不改变已调好的音量。\n- 波形按振幅倍数真实缩放并留出放大余量，显示增益色带与数值；真实削波在波形下方独立警示条标出，不与时间刻度重叠。\n\n## 修复\n- 带淡入淡出或增益试听时，多片段轨道的进度与跳转错位：统一按轨道时间换算。\n- 分享导入无读权限的音频 URI 时可能闪退：改为提示导入失败。",
+    "force":  false
 }
