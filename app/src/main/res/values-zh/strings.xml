@@ -284,6 +284,30 @@
     <string name="update_failed_certificate">下载包的签名与已安装版本不一致。文件已删除，未安装。</string>
     <string name="update_failed_not_upgrade">下载包并不比已安装版本新。文件已删除。</string>
     <string name="update_failed_generic">下载包校验失败。文件已删除。</string>
+
+    <!-- 音量增益：底层只存一个振幅倍率，设置里选显示单位 -->
+    <string name="settings_editor_gain">编辑增益</string>
+    <string name="settings_gain_unit">增益单位</string>
+    <string name="settings_gain_unit_db">分贝（dB）</string>
+    <string name="settings_gain_unit_mult">倍率（×）</string>
+    <string name="settings_gain_unit_db_short">dB</string>
+    <string name="settings_gain_unit_mult_short">×</string>
+    <string name="settings_gain_unit_hint">选择编辑页输入和显示音量增益时使用的单位。</string>
+
+    <string name="editor_gain">增益</string>
+    <string name="editor_gain_title">音量增益</string>
+    <string name="editor_gain_whole_track">对整段录音应用音量增益</string>
+    <string name="editor_gain_mixed_hint">当前区间内存在不同的增益，应用后将统一为该值。</string>
+    <string name="editor_gain_original">0 dB（原音量）</string>
+    <string name="editor_gain_original_mult">1.00×（原音量）</string>
+    <string name="editor_gain_reset">恢复原始音量</string>
+    <string name="editor_gain_decrease">减小增益</string>
+    <string name="editor_gain_increase">增大增益</string>
+    <string name="editor_gain_presets">预设</string>
+    <string name="editor_gain_applied">已设置音量增益 %1$s</string>
+    <string name="editor_gain_apply">应用</string>
+    <string name="editor_gain_clipping_hint">正增益较高时，原本较响的部分可能削波失真，可结合试听调整。</string>
+
 <!-- Chinese has no plural forms: one entry, used for every quantity. -->
     <plurals name="apps_count">
         <item quantity="other">%1$d 个应用</item>

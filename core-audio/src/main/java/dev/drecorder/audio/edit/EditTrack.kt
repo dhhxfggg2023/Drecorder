@@ -21,6 +21,7 @@ data class EditClip(
     val startMs: Long,
     val endMs: Long,
     val fade: FadeSpec = FadeSpec.NONE,
+    val gainPermille: Int = GainSpec.UNITY_PERMILLE,
     /**
      * True when this clip used to be a separate cut point's right-hand piece,
      * and the user later removed that cut point. The audio between the two
@@ -260,6 +261,7 @@ object EditTrack {
         val left = clips[index]
         val right = clips[index + 1]
         if (right.joinedFromLeft) return false
+        if (left.gainPermille != right.gainPermille) return false
         return left.file == right.file && left.endMs == right.startMs
     }
 
@@ -477,6 +479,69 @@ object EditTrack {
         return clip.fade.availableFor(fadeIn, clip.durationMs)
     }
 
+    /**
+     * Sets amplitude gain on the stretch of [clips] from [fromMs] to [toMs].
+     *
+     * The edges are split first, so a selection that is part of a clip never
+     * changes the audio just outside it. Gain belongs to the whole picked
+     * stretch, unlike a fade which belongs to one end: every clip covered by
+     * the stretch gets [gainPermille], and later cuts or deletes keep it on
+     * the pieces that survive.
+     */
+    fun setGain(
+        clips: List<EditClip>,
+        fromMs: Long,
+        toMs: Long,
+        gainPermille: Int,
+    ): List<EditClip> {
+        val from = minOf(fromMs, toMs)
+        val to = maxOf(fromMs, toMs)
+        if (to <= from) return clips
+        val gain = GainSpec.clamp(gainPermille)
+        var result = cutAt(clips, from)
+        result = cutAt(result, to)
+        if (result.isEmpty()) return clips
+        var cursor = 0L
+        return result.map { clip ->
+            val clipStart = cursor
+            val clipEnd = cursor + clip.durationMs
+            cursor = clipEnd
+            if (clipEnd > from && clipStart < to && clip.gainPermille != gain) {
+                clip.copy(gainPermille = gain)
+            } else {
+                clip
+            }
+        }
+    }
+
+    /** Gain of the clip at [outputMs], or [GainSpec.UNITY_PERMILLE] outside the track. */
+    fun gainAt(clips: List<EditClip>, outputMs: Long): Int {
+        var cursor = 0L
+        for (clip in clips) {
+            val next = cursor + clip.durationMs
+            if (outputMs >= cursor && outputMs < next) return clip.gainPermille
+            cursor = next
+        }
+        return GainSpec.UNITY_PERMILLE
+    }
+
+    /** Distinct gain values present across [fromMs]..[toMs], in track order. */
+    fun gainsInRange(clips: List<EditClip>, fromMs: Long, toMs: Long): List<Int> {
+        val from = minOf(fromMs, toMs)
+        val to = maxOf(fromMs, toMs)
+        if (to <= from) return emptyList()
+        var cursor = 0L
+        val values = mutableListOf<Int>()
+        for (clip in clips) {
+            val clipEnd = cursor + clip.durationMs
+            if (clipEnd > from && cursor < to && clip.gainPermille !in values) {
+                values += clip.gainPermille
+            }
+            cursor = clipEnd
+        }
+        return values
+    }
+
     /** Appends [added] to the end of the track. */
     fun append(clips: List<EditClip>, added: List<EditClip>): List<EditClip> =
         clips + added
@@ -518,7 +583,7 @@ object EditTrack {
                 SourceSpan(
                     file = clip.file,
                     durationMs = durationOf(clip.file),
-                    keep = listOf(KeepRange(clip.startMs, clip.endMs, clip.fade)),
+                    keep = listOf(KeepRange(clip.startMs, clip.endMs, clip.fade, clip.gainPermille)),
                 )
             },
         )

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.MaterialTheme
@@ -51,8 +52,10 @@ fun SegmentActionsRow(
     onRepeat: () -> Unit,
     onFadeIn: () -> Unit,
     onFadeOut: () -> Unit,
+    onGain: () -> Unit,
     fadeInCaption: String? = null,
     fadeOutCaption: String? = null,
+    gainCaption: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val picked = segment ?: return
@@ -113,6 +116,13 @@ fun SegmentActionsRow(
                 caption = fadeOutCaption ?: stringResource(R.string.editor_fade_out),
                 enabled = enabled,
                 onClick = onFadeOut,
+            )
+            CaptionIconButton(
+                icon = Icons.Filled.Tune,
+                contentDescription = stringResource(R.string.editor_gain),
+                caption = gainCaption ?: stringResource(R.string.editor_gain),
+                enabled = enabled,
+                onClick = onGain,
             )
         }
     }

@@ -42,6 +42,7 @@ import dev.drecorder.audio.edit.ColumnPageCache
 import dev.drecorder.audio.edit.EditFollow
 import dev.drecorder.audio.edit.EditMarkers
 import dev.drecorder.audio.edit.EditSegment
+import dev.drecorder.audio.edit.GainSpec
 import dev.drecorder.audio.edit.FadeSpec
 import dev.drecorder.audio.edit.PeakData
 import dev.drecorder.audio.edit.WaveformBins
@@ -51,6 +52,14 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
+
+/** One non-unity gain stretch on the track timeline, for the waveform overlay. */
+data class GainBand(
+    val startMs: Long,
+    val endMs: Long,
+    val gainPermille: Int,
+    val label: String,
+)
 
 /**
  * The waveform of one source file, on a single track.
@@ -125,6 +134,12 @@ fun WaveformView(
     /** Fades to draw, in track time: (startMs, endMs, fade). */
     fades: List<Triple<Long, Long, FadeSpec>> = emptyList(),
     fadeColor: Color = Color(0xFF00BFA5),
+    /** Gain stretches to mark on the waveform, in track time. */
+    gainBands: List<GainBand> = emptyList(),
+    /** Fixed height scale computed from unscaled peaks, so user gain visibly changes height. */
+    displayScale: Float? = null,
+    gainColor: Color = Color(0xFF7C4DFF),
+    clipColor: Color = Color(0xFFE53935),
 ) {
     val textMeasurer = rememberTextMeasurer()
     var widthPx by remember { mutableIntStateOf(0) }
@@ -321,7 +336,7 @@ fun WaveformView(
         // instead of being a ribbon in an empty one (「波形太小了」). Decided from
         // the whole recording, not the window, so the picture does not change
         // scale as it scrolls.
-        val gain = remember(peaks) { WaveformGain.gainFor(peaks) }
+        val gain = remember(peaks, displayScale) { displayScale ?: WaveformGain.gainFor(peaks) }
         // The reduced columns, kept between frames and reduced a page at a time
         // (see [ColumnPage]): the reduction is the expensive half of drawing,
         // and the draw block runs on every playhead tick.
@@ -366,6 +381,8 @@ fun WaveformView(
             // so the drawing code never has to know how tall the touch area is —
             // and the gestures never have to know how tall the picture is.
             val rulerHeight = 20.dp.toPx()
+            /** Separate strip below the waveform for clipping warnings, never over the sticks or the ruler. */
+            val clipStripHeight = 8.dp.toPx()
             val band = if (bandHeight != null) {
                 bandHeight.toPx().coerceAtMost(size.height)
             } else {
@@ -373,7 +390,7 @@ fun WaveformView(
             }
             val bandTop = (size.height - band) / 2f
             val waveTop = bandTop + rulerHeight
-            val waveBottom = bandTop + band
+            val waveBottom = bandTop + band - clipStripHeight
             val midY = (waveTop + waveBottom) / 2f
             val halfHeight = (waveBottom - waveTop) / 2f - 4.dp.toPx()
 
@@ -406,6 +423,37 @@ fun WaveformView(
                 }
             }
 
+            for (band in gainBands) {
+                if (band.endMs <= band.startMs || band.gainPermille == GainSpec.UNITY_PERMILLE) continue
+                val left = msToX(band.startMs, size.width, startMs, spanMs)
+                val right = msToX(band.endMs, size.width, startMs, spanMs)
+                if (right < 0f || left > size.width) continue
+                val clippedLeft = max(0f, left)
+                val clippedRight = min(size.width, right)
+                drawRect(
+                    color = gainColor.copy(alpha = if (band.gainPermille > GainSpec.UNITY_PERMILLE) 0.12f else 0.08f),
+                    topLeft = Offset(clippedLeft, waveTop),
+                    size = Size(clippedRight - clippedLeft, waveBottom - waveTop),
+                )
+                for (x in floatArrayOf(clippedLeft, clippedRight)) {
+                    drawLine(
+                        color = gainColor.copy(alpha = 0.55f),
+                        start = Offset(x, waveTop),
+                        end = Offset(x, waveBottom),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+                val labelLayout = textMeasurer.measure(
+                    text = band.label,
+                    style = TextStyle(fontSize = 11.sp, color = gainColor),
+                )
+                if (clippedRight - clippedLeft >= labelLayout.size.width + 8.dp.toPx()) {
+                    drawText(
+                        textLayoutResult = labelLayout,
+                        topLeft = Offset(clippedLeft + 4.dp.toPx(), waveTop + 2.dp.toPx()),
+                    )
+                }
+            }
             // --- fade envelopes: only the faded span is tinted, as a smooth
             // alpha gradient; the rest of the waveform stays unmarked ---
             for ((start, end, fade) in fades) {
@@ -468,6 +516,19 @@ fun WaveformView(
                     top = waveTop,
                     bottom = waveBottom,
                     color = markerColor,
+                )
+            }
+
+            // --- clipping strip: below the sticks, outside the waveform and the ruler ---
+            for (index in 0 until columns.count) {
+                if (!columns.isClipped(index)) continue
+                val x = index * stepPx - shiftPx
+                if (x < -STICK_WIDTH_PX || x > size.width + STICK_WIDTH_PX) continue
+                drawLine(
+                    color = clipColor,
+                    start = Offset(x, waveBottom + 2.dp.toPx()),
+                    end = Offset(x, waveBottom + 2.dp.toPx() + clipStripHeight - 4.dp.toPx()),
+                    strokeWidth = STICK_WIDTH_PX,
                 )
             }
 
@@ -591,6 +652,7 @@ private fun DrawScope.drawEnvelope(
     /** How much to magnify; see [WaveformGain]. */
     gain: Float,
     color: Color,
+    clipColor: Color = Color(0xFFE53935),
 ) {
     if (columns.count == 0) return
 
@@ -624,7 +686,6 @@ private fun DrawScope.drawEnvelope(
         val bottom = midY - below
         body.moveTo(x, top)
         body.lineTo(x, if (bottom - top < MIN_STICK_PX) top + MIN_STICK_PX else bottom)
-
         // The mean, mirrored the same way. Never taller than the peak span it
         // sits inside, and never shorter than a dot: a quiet column still has to
         // show that there is audio there.

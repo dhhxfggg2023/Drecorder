@@ -6,6 +6,7 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Applies a linear amplitude ramp to the first and last frames of one clip.
@@ -20,6 +21,7 @@ class FadeAudioProcessor(
     private val fadeOutMs: Long,
     /** Total length of the clip in microseconds, needed to place the fade-out. */
     private val durationUs: Long,
+    private val gainPermille: Int = GainSpec.UNITY_PERMILLE,
 ) : BaseAudioProcessor() {
 
     private var processedFrames = 0L
@@ -29,10 +31,13 @@ class FadeAudioProcessor(
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
-        // NOT_SET leaves the processor inactive for a clip with no fade, so
-        // the Transformer keeps the lossless transmux path.
-        return if (fadeInMs > 0L || fadeOutMs > 0L) inputAudioFormat
-        else AudioProcessor.AudioFormat.NOT_SET
+        // NOT_SET leaves the processor inactive for a clip with no fade and no
+        // gain, so the Transformer keeps the lossless transmux path.
+        return if (fadeInMs > 0L || fadeOutMs > 0L || gainPermille != GainSpec.UNITY_PERMILLE) {
+            inputAudioFormat
+        } else {
+            AudioProcessor.AudioFormat.NOT_SET
+        }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -53,15 +58,19 @@ class FadeAudioProcessor(
         val fadeOutFrames = (fadeOutMs * sampleRate / 1_000L)
             .coerceAtMost(max(0L, totalFrames - fadeInFrames))
         val fadeOutStart = max(0L, totalFrames - fadeOutFrames)
+        val gain = GainSpec.linear(gainPermille)
 
         repeat(frames) { frame ->
-            val gain = gainAt(processedFrames + frame, fadeInFrames, fadeOutStart, totalFrames)
+            val envelope = gainAt(processedFrames + frame, fadeInFrames, fadeOutStart, totalFrames)
             repeat(channels) {
                 // PCM16 in media3 is little endian; ByteBuffer's default is big.
                 val low = inputBuffer.get().toInt() and 0xFF
                 val high = inputBuffer.get().toInt() and 0xFF
                 val sample = (low or (high shl 8)).toShort().toInt()
-                val faded = (sample * gain).toInt().toShort().toInt()
+                // Clamp before narrowing: a positive gain on a near-full-scale
+                // sample would otherwise wrap around to a loud opposite sign.
+                val faded = (sample * envelope * gain).roundToInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort().toInt()
                 out.put((faded and 0xFF).toByte())
                 out.put(((faded shr 8) and 0xFF).toByte())
             }

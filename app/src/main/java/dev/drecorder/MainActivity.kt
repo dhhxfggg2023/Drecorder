@@ -240,6 +240,7 @@ private fun DrecorderApp(
     var notice by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(RecordSettings.load(context)) }
     var aacAvailable by remember { mutableStateOf(true) }
+    var gainUnit by remember { mutableStateOf(UiPreferences.gainUnit(context)) }
     // Hoisted: rememberCoroutineScope() is itself a composable call and cannot be
     // invoked from inside another remember { } lambda.
     val appScope = rememberCoroutineScope()
@@ -670,6 +671,7 @@ private fun DrecorderApp(
 
         Screen.Editor -> EditorScreen(
             recordings = editingTargets,
+            gainUnit = gainUnit,
             onBack = {
                 libraryEntry++
                 screen = Screen.Library
@@ -732,6 +734,7 @@ private fun DrecorderApp(
             language = UiPreferences.language(context),
             theme = UiPreferences.theme(context),
             colorStyle = UiPreferences.colorStyle(context),
+            gainUnit = gainUnit,
             onOpenScope = { screen = Screen.SettingsScope },
             onOpenAudio = { screen = Screen.SettingsAudio },
             onOpenStorage = { screen = Screen.SettingsStorage },
@@ -758,9 +761,14 @@ private fun DrecorderApp(
         Screen.SettingsAudio -> AudioSettingsScreen(
             settings = settings,
             aacAvailable = aacAvailable,
+            gainUnit = gainUnit,
             onChange = { sampleRate, channelCount, bitRate, format ->
                 RecordSettings.store(context, sampleRate, channelCount, bitRate, format)
                 settings = RecordSettings.load(context)
+            },
+            onGainUnitChange = { chosen ->
+                UiPreferences.storeGainUnit(context, chosen)
+                gainUnit = chosen
             },
             onBack = { screen = Screen.Settings },
         )

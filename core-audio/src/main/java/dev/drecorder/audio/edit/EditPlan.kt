@@ -20,6 +20,7 @@ data class KeepRange(
     val startMs: Long,
     val endMs: Long,
     val fade: FadeSpec = FadeSpec.NONE,
+    val gainPermille: Int = GainSpec.UNITY_PERMILLE,
 ) {
 
     val durationMs: Long get() = endMs - startMs

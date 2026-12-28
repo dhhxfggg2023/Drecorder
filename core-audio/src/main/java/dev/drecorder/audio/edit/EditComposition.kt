@@ -42,15 +42,15 @@ object EditComposition {
                 .map { (_, range) -> clip(source, range) }
         }
         // A processor forces media3 to decode and re-encode, so only clips that
-        // actually have a fade get one. With no fades the plan keeps the pure
-        // transmux path and stays lossless.
-        val anyFade = plan.sources.any { source ->
-            source.keep.any { it.fade.active }
+        // actually have a fade or a non-unity gain get one. With neither, the
+        // plan keeps the pure transmux path and stays lossless.
+        val anyProcessing = plan.sources.any { source ->
+            source.keep.any { it.fade.active || it.gainPermille != GainSpec.UNITY_PERMILLE }
         }
         require(items.isNotEmpty()) { "no audio left to export" }
         val sequence = EditedMediaItemSequence.withAudioFrom(items)
         return Composition.Builder(sequence)
-            .setTransmuxAudio(!anyFade)
+            .setTransmuxAudio(!anyProcessing)
             .build()
     }
 
@@ -77,7 +77,8 @@ object EditComposition {
             .setDurationUs(timing.inputDurationUs)
             .apply {
                 val fade = range.fade.clampedTo(timing.keptMs)
-                if (fade.active) {
+                val gain = GainSpec.clamp(range.gainPermille)
+                if (fade.active || gain != GainSpec.UNITY_PERMILLE) {
                     setEffects(
                         Effects(
                             listOf(
@@ -85,6 +86,7 @@ object EditComposition {
                                     fade.fadeInMs,
                                     fade.fadeOutMs,
                                     timing.keptMs * 1_000L,
+                                    gain,
                                 ),
                             ),
                             emptyList(),

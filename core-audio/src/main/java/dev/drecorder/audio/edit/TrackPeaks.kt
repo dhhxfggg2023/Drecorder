@@ -1,6 +1,7 @@
 package dev.drecorder.audio.edit
 
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * The waveform of the whole track, laid out in the time the user sees.
@@ -84,6 +85,7 @@ object TrackPeaks {
                 peaks.offsetMs == 0L &&
                 clip.startMs == 0L &&
                 clip.endMs >= peaks.endMs &&
+                clip.gainPermille == GainSpec.UNITY_PERMILLE &&
                 fromMs <= 0L &&
                 toMs >= peaks.endMs
             ) {
@@ -111,6 +113,7 @@ object TrackPeaks {
             if (overlapEndMs > overlapStartMs) {
                 val peaks = peaksOf(clip.file)
                 if (peaks != null && peaks.bucketCount > 0) {
+                    val linearGain = GainSpec.linear(clip.gainPermille)
                     val firstBucket = ((overlapStartMs - windowStartMs) * bps / 1_000L).toInt()
                     val lastBucket = ceilToBuckets(overlapEndMs - windowStartMs, bps).toInt()
                     for (bucket in firstBucket until lastBucket.coerceAtMost(count)) {
@@ -122,7 +125,16 @@ object TrackPeaks {
                         val sourceEndMs =
                             clip.startMs + (minOf(bucketEndMs, clipEndMs) - clipStartMs)
                         if (sourceEndMs <= sourceStartMs) continue
-                        aggregate(peaks, sourceStartMs, sourceEndMs, mins, maxs, filled, bucket)
+                        aggregate(
+                            peaks,
+                            sourceStartMs,
+                            sourceEndMs,
+                            mins,
+                            maxs,
+                            filled,
+                            bucket,
+                            linearGain,
+                        )
                     }
                 }
             }
@@ -156,6 +168,7 @@ object TrackPeaks {
         maxs: ShortArray,
         filled: BooleanArray,
         bucket: Int,
+        linearGain: Float = 1f,
     ) {
         val bps = peaks.bucketsPerSecond
         // The source buckets covering [sourceStartMs, sourceEndMs), by their own
@@ -190,14 +203,20 @@ object TrackPeaks {
         }
 
         if (!filled[bucket]) {
-            mins[bucket] = low.toShort()
-            maxs[bucket] = high.toShort()
+            mins[bucket] = scaleSample(low, linearGain)
+            maxs[bucket] = scaleSample(high, linearGain)
             filled[bucket] = true
         } else {
-            if (low < mins[bucket].toInt()) mins[bucket] = low.toShort()
-            if (high > maxs[bucket].toInt()) maxs[bucket] = high.toShort()
+            val scaledLow = scaleSample(low, linearGain)
+            val scaledHigh = scaleSample(high, linearGain)
+            if (scaledLow < mins[bucket]) mins[bucket] = scaledLow
+            if (scaledHigh > maxs[bucket]) maxs[bucket] = scaledHigh
         }
     }
+
+    private fun scaleSample(sample: Int, linearGain: Float): Short =
+        (sample * linearGain).roundToInt()
+            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
 
     /** How many buckets of [bucketsPerSecond] cover [spanMs], rounded up. */
     private fun ceilToBuckets(spanMs: Long, bucketsPerSecond: Int): Int =

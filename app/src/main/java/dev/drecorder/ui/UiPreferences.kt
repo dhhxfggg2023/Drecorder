@@ -20,10 +20,14 @@ object UiPreferences {
     /** How the app resolves its colour scheme. */
     enum class Theme { System, Light, Dark }
 
+    /** How volume gain is entered and shown in the editor. */
+    enum class GainUnit { Decibels, Multiplier }
+
     private const val PREFS = "ui"
     private const val KEY_LANGUAGE = "language"
     private const val KEY_THEME = "theme"
     private const val KEY_COLOR_STYLE = "colorStyle"
+    private const val KEY_GAIN_UNIT = "gainUnit"
 
     /** The tags the switch offers; the empty string means "follow the device". */
     val LANGUAGES = listOf("", "zh", "en")
@@ -74,5 +78,19 @@ object UiPreferences {
             ColorStyle.Grape -> "grape"
         }
         prefs(context).edit { putString(KEY_COLOR_STYLE, value) }
+    }
+
+    /** Defaults to decibels, the usual language for hearing loudness change. */
+    fun gainUnit(context: Context): GainUnit =
+        if (prefs(context).getString(KEY_GAIN_UNIT, "db") == "mult") {
+            GainUnit.Multiplier
+        } else {
+            GainUnit.Decibels
+        }
+
+    fun storeGainUnit(context: Context, unit: GainUnit) {
+        prefs(context).edit {
+            putString(KEY_GAIN_UNIT, if (unit == GainUnit.Multiplier) "mult" else "db")
+        }
     }
 }

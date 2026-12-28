@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -60,9 +62,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.drecorder.R
+import dev.drecorder.ui.UiPreferences
 import dev.drecorder.ui.design.OutlinedActionButton
+import dev.drecorder.ui.design.ChoicePill
 import dev.drecorder.ui.design.TextActionButton
 import dev.drecorder.ui.design.TonalActionButton
 import dev.drecorder.ui.recordingTitle
@@ -82,12 +87,14 @@ import dev.drecorder.audio.edit.EditMarkerPlan
 import dev.drecorder.audio.edit.EditMarkers
 import dev.drecorder.audio.edit.EditSegment
 import dev.drecorder.audio.edit.EditTrack
+import dev.drecorder.audio.edit.GainSpec
 import dev.drecorder.audio.edit.PeakData
 import dev.drecorder.audio.edit.PeakDecoder
 import dev.drecorder.audio.edit.PeakLod
 import dev.drecorder.audio.edit.PlayheadClock
 import dev.drecorder.audio.edit.PeaksCache
 import dev.drecorder.audio.edit.TrackPeaks
+import dev.drecorder.audio.edit.WaveformGain
 import dev.drecorder.data.DerivedMarker
 import dev.drecorder.data.Recording
 import dev.drecorder.data.formatDuration
@@ -117,6 +124,25 @@ private data class Waveform(
     val loading: Boolean = false,
     val error: String? = null,
 )
+
+/** Fraction of WaveformGain's display scale used in the editor, leaving room for +6 dB. */
+private const val DISPLAY_HEADROOM_SCALE = 0.55f
+
+/** How a stored gain permille is displayed under the unit chosen in settings. */
+private fun formatGain(permille: Int, unit: UiPreferences.GainUnit): String =
+    if (unit == UiPreferences.GainUnit.Decibels) {
+        GainSpec.formatDb(permille)
+    } else {
+        GainSpec.formatMultiplier(permille) + "×"
+    }
+
+/** Compact gain caption for the narrow toolbar button. */
+private fun formatGainCaption(permille: Int, unit: UiPreferences.GainUnit): String =
+    if (unit == UiPreferences.GainUnit.Decibels) {
+        GainSpec.formatDbCompact(permille)
+    } else {
+        GainSpec.formatMultiplier(permille) + "×"
+    }
 
 /**
  * Something the user asked for that changes the recording without a way back.
@@ -183,6 +209,8 @@ fun EditorScreen(
     playerMode: Boolean = false,
     /** Invoked from the player's top bar to open the editing tools. */
     onEdit: () -> Unit = {},
+    /** Which unit the gain dialog offers, chosen in settings. */
+    gainUnit: UiPreferences.GainUnit = UiPreferences.GainUnit.Decibels,
 ) {
     // Text comes from `LocalResources`, not from the context: a string read
     // through the context is cached against the configuration it was created
@@ -293,6 +321,9 @@ fun EditorScreen(
     var pendingEdit by remember { mutableStateOf<PendingEdit?>(null) }
     var fadePickerFor by remember { mutableStateOf<Pair<EditSegment, Boolean>?>(null) }
     var fadeCustomText by remember { mutableStateOf("") }
+    /** Stretch whose volume gain is being edited; holds the dialog's live draft. */
+    var gainDialogFor by remember { mutableStateOf<EditSegment?>(null) }
+    var gainDraftPermille by remember { mutableIntStateOf(GainSpec.UNITY_PERMILLE) }
     var insertCandidates by remember { mutableStateOf<List<Recording>?>(null) }
 
     val decodeCancelled = remember { AtomicBoolean(false) }
@@ -308,6 +339,17 @@ fun EditorScreen(
     val exporter = remember { EditExporter(context) }
 
     val totalMs = EditTrack.totalMs(clips)
+    /**
+     * The clips the waveform and preview player use while the gain dialog is open.
+     * Only this derived value changes as the slider moves; [clips], history and
+     * the draft stay untouched until the user presses Apply.
+     */
+    val activeClips = remember(clips, gainDialogFor, gainDraftPermille) {
+        val segment = gainDialogFor
+        if (segment == null) clips
+        else EditTrack.setGain(clips, segment.startMs, segment.endMs, gainDraftPermille)
+    }
+    val activeTotalMs = EditTrack.totalMs(activeClips)
     val cutPoints = EditTrack.cutPoints(clips)
 
     /**
@@ -323,6 +365,19 @@ fun EditorScreen(
     /** The track's waveform, built from the clips; null until they exist. */
     val trackPeaks: PeakData? = remember(clips, waveforms) {
         TrackPeaks.build(clips = clips, peaksOf = { file -> waveforms[file.path]?.peaks })
+    }
+    /** Waveform with the live gain draft applied, for the picture while dragging. */
+    val activePeaks: PeakData? = remember(activeClips, waveforms) {
+        TrackPeaks.build(clips = activeClips, peaksOf = { file -> waveforms[file.path]?.peaks })
+    }
+    /** Fixed display scale from un-gained peaks, leaving room for +6 dB (2x). */
+    val displayScale = remember(clips, waveforms) {
+        WaveformGain.gainFor(
+            TrackPeaks.build(
+                clips = clips.map { it.copy(gainPermille = GainSpec.UNITY_PERMILLE) },
+                peaksOf = { file -> waveforms[file.path]?.peaks },
+            ),
+        ) * DISPLAY_HEADROOM_SCALE
     }
 
     /** The plan the exporter and the preview player take: one clip, one source. */
@@ -706,25 +761,44 @@ fun EditorScreen(
      * never punches a hole in the waveform while the decoder works.
      */
     val displayPeaks: PeakData? = remember(
-        clips,
+        activeClips,
         waveforms,
         detailPeaks,
         detailBuckets,
         wantsDetail,
         detailStartMs,
         detailPageMs,
-        trackPeaks,
+        activePeaks,
     ) {
-        if (!wantsDetail || detailPeaks.isEmpty() || trackPeaks == null) {
-            trackPeaks
+        if (!wantsDetail || detailPeaks.isEmpty() || activePeaks == null) {
+            activePeaks
         } else {
             TrackPeaks.build(
-                clips = clips,
+                clips = activeClips,
                 peaksOf = { file -> detailPeaks[file.path] ?: waveforms[file.path]?.peaks },
                 bucketsPerSecond = detailBuckets,
                 fromMs = detailStartMs,
                 toMs = detailStartMs + detailPageMs * 3,
-            ) ?: trackPeaks
+            ) ?: activePeaks
+        }
+    }
+
+    /**
+     * Pushes the live gain draft to the playing audio sink without restarting
+     * playback. When the effect path was not active before the dialog, restarts
+     * at the current position so the first gain change is audible too.
+     */
+    LaunchedEffect(activeClips, previewPlaying) {
+        if (!previewPlaying || gainDialogFor == null) return@LaunchedEffect
+        if (!previewPlayer.updateEffects(activeClips)) {
+            val at = playheadMs.coerceIn(0L, (activeTotalMs - 1L).coerceAtLeast(0L))
+            playheadMs = at
+            startedAtMs = at
+            previewPlayer.play(
+                activeClips,
+                fromMs = at,
+                durationOf = { file -> waveforms[file.path]?.durationMs ?: 0L },
+            )
         }
     }
 
@@ -1098,6 +1172,37 @@ fun EditorScreen(
         }
     }
 
+    /** Opens the gain dialog without changing playback state. */
+    fun openGainDialog(segment: EditSegment, implicitAll: Boolean) {
+        val values = EditTrack.gainsInRange(clips, segment.startMs, segment.endMs)
+        gainDraftPermille = values.firstOrNull() ?: GainSpec.UNITY_PERMILLE
+        gainDialogFor = segment
+    }
+
+    /** Commits the dialog's gain draft as one undoable edit. */
+    fun applyGain(segment: EditSegment, gainPermille: Int) {
+        gainDialogFor = null
+        val updated = EditTrack.setGain(clips, segment.startMs, segment.endMs, gainPermille)
+        val label = formatGain(gainPermille, gainUnit)
+        history = history.record(clips, updated)
+        clips = updated
+        pickedSegment = null
+        pickedCutMs = null
+        playheadMs = playheadMs.coerceIn(0L, EditTrack.totalMs(updated))
+        saveDraft(updated)
+        notice = resources.getString(R.string.editor_gain_applied, label)
+        // Only an already-playing track gets the new effect snapshot; a paused
+        // editor stays paused and picks up the gain on the next play.
+        if (previewPlaying) previewPlayer.updateEffects(updated)
+    }
+
+    /** Discards the draft without changing playback state. */
+    fun cancelGainDialog() {
+        gainDialogFor = null
+        gainDraftPermille = GainSpec.UNITY_PERMILLE
+        if (previewPlaying) previewPlayer.updateEffects(clips)
+    }
+
     // --- export ----------------------------------------------------------------
 
     /**
@@ -1222,7 +1327,7 @@ fun EditorScreen(
     // fade in / fade out) stays usable without having to tap the waveform first.
     // The waveform highlight stays with the explicit selection so an untouched
     // recording is not tinted from end to end.
-    val picked = pickedSegment ?: if (totalMs > 0L) EditSegment(0L, totalMs) else null
+    val picked = pickedSegment ?: if (activeTotalMs > 0L) EditSegment(0L, activeTotalMs) else null
     val pickedHasAudio = picked != null && EditTrack.totalMs(
         EditTrack.keepOnly(clips, picked.startMs, picked.endMs),
     ) > 0L
@@ -1245,6 +1350,26 @@ fun EditorScreen(
             cursor = end
             if (clip.fade.active) Triple(start, end, clip.fade) else null
         }
+    }
+
+    /** Where each clip's gain sits on the track timeline, for the waveform overlay. */
+    val trackGainBands = remember(activeClips, gainUnit) {
+        var cursor = 0L
+        activeClips.mapNotNull { clip ->
+            val start = cursor
+            val end = start + clip.durationMs
+            cursor = end
+            if (clip.gainPermille == GainSpec.UNITY_PERMILLE) null
+            else GainBand(start, end, clip.gainPermille, formatGainCaption(clip.gainPermille, gainUnit))
+        }
+    }
+    val pickedGainCaption = remember(clips, picked, gainUnit) {
+        val segment = picked ?: return@remember null
+        val values = EditTrack.gainsInRange(clips, segment.startMs, segment.endMs)
+        val representative = values.firstOrNull { it != GainSpec.UNITY_PERMILLE }
+            ?: GainSpec.UNITY_PERMILLE
+        if (representative == GainSpec.UNITY_PERMILLE) null
+        else formatGainCaption(representative, gainUnit)
     }
 
     /** Every seam the picked cut point closes: a cut point may hide several seams. */
@@ -1444,6 +1569,8 @@ fun EditorScreen(
                         // points exist there is nothing meaningful to highlight.
                         selectedRange = if (!playerMode) pickedSegment else null,
                         fades = if (playerMode) emptyList() else trackFades,
+                        gainBands = if (playerMode) emptyList() else trackGainBands,
+                        displayScale = displayScale,
                     )
                 }
 
@@ -1520,10 +1647,12 @@ fun EditorScreen(
                                         onRepeat = { pendingEdit = PendingEdit.Repeat(segment) },
                                         onFadeIn = { fadePickerFor = segment to true },
                                         onFadeOut = { fadePickerFor = segment to false },
+                                        onGain = { openGainDialog(segment, pickedSegment == null) },
                                         fadeInCaption = if (pickedFade.fadeInMs > 0L)
                                             "${stringResource(R.string.editor_fade_in)} ${pickedFade.fadeInMs / 1000f}s" else null,
                                         fadeOutCaption = if (pickedFade.fadeOutMs > 0L)
                                             "${stringResource(R.string.editor_fade_out)} ${pickedFade.fadeOutMs / 1000f}s" else null,
+                                        gainCaption = pickedGainCaption,
                                     )
                                 }
                             }
@@ -1667,6 +1796,174 @@ fun EditorScreen(
                         )
                     },
                 )
+            },
+        )
+    }
+
+    // Volume gain: one stored amplitude ratio, shown in the unit chosen in settings.
+    gainDialogFor?.let { segment ->
+        val isDb = gainUnit == UiPreferences.GainUnit.Decibels
+        val values = EditTrack.gainsInRange(clips, segment.startMs, segment.endMs)
+        val mixedGain = values.size > 1
+        val unity = GainSpec.UNITY_PERMILLE
+        val sliderValue = if (isDb) GainSpec.dbForPermille(gainDraftPermille)
+        else GainSpec.multiplierForPermille(gainDraftPermille)
+        val presets = if (isDb) {
+            listOf(-12, -6, -3, 0, 3, 6, 12).map { GainSpec.permilleForDb(it.toFloat()) }
+        } else {
+            listOf(250, 500, 1000, 1500, 2000, 3000, 4000)
+        }
+        AlertDialog(
+            onDismissRequest = { cancelGainDialog() },
+            title = { Text(stringResource(R.string.editor_gain_title)) },
+            text = {
+                Column {
+                    Text(
+                        text = if (segment.startMs == 0L && segment.endMs >= totalMs) {
+                            stringResource(R.string.editor_gain_whole_track)
+                        } else {
+                            stringResource(
+                                R.string.editor_segment_picked,
+                                formatDuration(segment.startMs),
+                                formatDuration(segment.endMs),
+                                formatDuration(segment.durationMs),
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (mixedGain) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.editor_gain_mixed_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = if (gainDraftPermille == unity) {
+                            stringResource(
+                                if (isDb) R.string.editor_gain_original
+                                else R.string.editor_gain_original_mult,
+                            )
+                        } else {
+                            formatGain(gainDraftPermille, gainUnit)
+                        },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val canDown = if (isDb) GainSpec.canStepDb(gainDraftPermille, false)
+                        else GainSpec.canStepMultiplier(gainDraftPermille, false)
+                        val canUp = if (isDb) GainSpec.canStepDb(gainDraftPermille, true)
+                        else GainSpec.canStepMultiplier(gainDraftPermille, true)
+                        TextButton(
+                            enabled = canDown,
+                            onClick = {
+                                gainDraftPermille = if (isDb) {
+                                    GainSpec.stepDb(gainDraftPermille, false)
+                                } else {
+                                    GainSpec.stepMultiplier(gainDraftPermille, false)
+                                }
+                            },
+                            modifier = Modifier.widthIn(min = 40.dp),
+                        ) { Text("−") }
+                        Slider(
+                            value = sliderValue,
+                            onValueChange = { next ->
+                                gainDraftPermille = if (isDb) {
+                                    GainSpec.permilleForDbStepped(next)
+                                } else {
+                                    GainSpec.permilleForMultiplierStepped(next)
+                                }
+                            },
+                            valueRange = if (isDb) GainSpec.MIN_DB..GainSpec.MAX_DB
+                            else GainSpec.MULT_MIN..GainSpec.MULT_MAX,
+                            steps = if (isDb) 240 else 375,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            enabled = canUp,
+                            onClick = {
+                                gainDraftPermille = if (isDb) {
+                                    GainSpec.stepDb(gainDraftPermille, true)
+                                } else {
+                                    GainSpec.stepMultiplier(gainDraftPermille, true)
+                                }
+                            },
+                            modifier = Modifier.widthIn(min = 40.dp),
+                        ) { Text("+") }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (isDb) "-12 dB" else "0.25×",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = if (isDb) "0 dB" else "1.00×",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = if (isDb) "+12 dB" else "4.00×",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = stringResource(R.string.editor_gain_presets),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        presets.forEach { preset ->
+                            ChoicePill(
+                                text = formatGain(preset, gainUnit),
+                                selected = gainDraftPermille == preset,
+                                onClick = { gainDraftPermille = preset },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { gainDraftPermille = unity }) {
+                        Text(stringResource(R.string.editor_gain_reset))
+                    }
+                    if (gainDraftPermille > 1995) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.editor_gain_clipping_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { applyGain(segment, gainDraftPermille) }) {
+                    Text(stringResource(R.string.editor_gain_apply))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cancelGainDialog() }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
             },
         )
     }
@@ -2165,7 +2462,7 @@ private const val PREVIEW_STALL_MS = 8_000L
  * Tall enough to read the shape of a syllable (「波形可以再上下宽度长一点」,
  * 2026-10-23) and short enough to leave the page looking like a page.
  */
-private val WAVEFORM_HEIGHT = 264.dp
+private val WAVEFORM_HEIGHT = 320.dp
 
 /**
  * What can be done to the cut point the user picked.

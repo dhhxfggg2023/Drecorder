@@ -60,6 +60,7 @@ fun SettingsScreen(
     language: String = "",
     theme: UiPreferences.Theme = UiPreferences.Theme.System,
     colorStyle: ColorStyle = ColorStyle.Sky,
+    gainUnit: UiPreferences.GainUnit = UiPreferences.GainUnit.Decibels,
     onOpenScope: () -> Unit,
     onOpenAudio: () -> Unit,
     onOpenStorage: () -> Unit,
@@ -79,6 +80,13 @@ fun SettingsScreen(
             if (settings.isWav) R.string.settings_format_wav_short else R.string.settings_format_aac_short,
         ),
         stringResource(R.string.home_size_per_minute, sizePerMinute),
+        stringResource(
+            if (gainUnit == UiPreferences.GainUnit.Decibels) {
+                R.string.settings_gain_unit_db_short
+            } else {
+                R.string.settings_gain_unit_mult_short
+            },
+        ),
     ).joinToString(" · ")
     val storageSummary = if (settings.segmentMinutes == 0) {
         stringResource(R.string.settings_segment_off)

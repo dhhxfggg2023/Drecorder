@@ -17,14 +17,16 @@ import java.io.File
  *
  * Wire format (versioned):
  * ```
- * DRDRAFT3
+ * DRDRAFT4
  * M|<main source absolute path>
- * C|<clip file absolute path>|<startMs>|<endMs>|<fadeInMs>|<fadeOutMs>|<joinedFromLeft>
+ * C|<clip file absolute path>|<startMs>|<endMs>|<fadeInMs>|<fadeOutMs>|<joinedFromLeft>|<gainPermille>
  * ...
  * ```
  *
  * Version 3 adds the join flag so a cut point the user erased after deleting
  * the stretch between two pieces stays erased when the draft reopens.
+ * Version 4 adds the amplitude gain in permille; version 2 and 3 drafts load
+ * with unity gain so edits in progress survive the app update.
  */
 class EditDraftStore(private val directory: File) {
 
@@ -92,29 +94,28 @@ class EditDraftStore(private val directory: File) {
                 .append(clip.endMs).append('|')
                 .append(clip.fade.fadeInMs).append('|')
                 .append(clip.fade.fadeOutMs).append('|')
-                .append(if (clip.joinedFromLeft) "1" else "0").append('\n')
+                .append(if (clip.joinedFromLeft) "1" else "0").append('|')
+                .append(clip.gainPermille).append('\n')
         }
     }
 
     internal fun decode(text: String): EditDraft? {
         val lines = text.lineSequence().filter { it.isNotBlank() }.toList()
-        // DRDRAFT2 is the format before the erased-seam flag existed: its
-        // clips have six fields and every seam is still a cut point. Reading
-        // it keeps an edit in progress across the app update instead of
-        // silently dropping the user's work.
-        if (lines.isEmpty() || (lines.first() != HEADER && lines.first() != LEGACY_HEADER)) return null
+        val header = lines.firstOrNull() ?: return null
+        // Version 2 has six fields and no erased-seam flag; version 3 has seven
+        // fields and no gain; neither should drop an edit in progress.
+        if (header != HEADER && header != LEGACY_HEADER_V3 && header != LEGACY_HEADER_V2) return null
         var mainPath: String? = null
         val clips = mutableListOf<EditClip>()
         for (line in lines.drop(1)) {
             val parts = line.split('|')
             when {
                 parts.firstOrNull() == "M" && parts.size == 2 -> mainPath = parts[1]
-                parts.firstOrNull() == "C" && (parts.size == 6 || parts.size == 7) -> {
+                parts.firstOrNull() == "C" && parts.size in 6..8 -> {
                     val path = parts[1]
                     val values = parts.drop(2).take(4).map { it.toLongOrNull() ?: return null }
                     val (start, end, fadeIn, fadeOut) = values
-                    // Version 2 drafts carry no join flag: every clip is ordinary.
-                    val joined = if (parts.size == 7) {
+                    val joined = if (parts.size >= 7) {
                         when (parts[6]) {
                             "1" -> true
                             "0" -> false
@@ -123,6 +124,11 @@ class EditDraftStore(private val directory: File) {
                     } else {
                         false
                     }
+                    val gain = if (parts.size == 8) {
+                        parts[7].toIntOrNull()?.let { GainSpec.clamp(it) } ?: return null
+                    } else {
+                        GainSpec.UNITY_PERMILLE
+                    }
                     if (path.isEmpty() || end < start || fadeIn < 0 || fadeOut < 0) return null
                     clips += EditClip(
                         file = File(path),
@@ -130,6 +136,7 @@ class EditDraftStore(private val directory: File) {
                         endMs = end,
                         fade = FadeSpec(fadeIn, fadeOut),
                         joinedFromLeft = joined,
+                        gainPermille = gain,
                     )
                 }
                 else -> return null
@@ -143,7 +150,8 @@ class EditDraftStore(private val directory: File) {
     private companion object {
         const val DIR = "drafts"
         const val SUFFIX = ".draft"
-        const val HEADER = "DRDRAFT3"
-        const val LEGACY_HEADER = "DRDRAFT2"
+        const val HEADER = "DRDRAFT4"
+        const val LEGACY_HEADER_V3 = "DRDRAFT3"
+        const val LEGACY_HEADER_V2 = "DRDRAFT2"
     }
 }

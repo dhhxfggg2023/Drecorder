@@ -284,6 +284,30 @@
     <string name="update_failed_certificate">The download is signed with a different key than the installed app. It was deleted and was not installed.</string>
     <string name="update_failed_not_upgrade">The download is not newer than the installed version. It was deleted.</string>
     <string name="update_failed_generic">The download could not be verified. The file was deleted.</string>
+
+    <!-- Volume gain: one stored amplitude ratio, two ways to show it. -->
+    <string name="settings_editor_gain">Editor gain</string>
+    <string name="settings_gain_unit">Gain unit</string>
+    <string name="settings_gain_unit_db">Decibels (dB)</string>
+    <string name="settings_gain_unit_mult">Multiplier (x)</string>
+    <string name="settings_gain_unit_db_short">dB</string>
+    <string name="settings_gain_unit_mult_short">x</string>
+    <string name="settings_gain_unit_hint">Choose how volume gain is entered and shown in the editor.</string>
+
+    <string name="editor_gain">Gain</string>
+    <string name="editor_gain_title">Volume gain</string>
+    <string name="editor_gain_whole_track">Apply volume gain to the whole recording</string>
+    <string name="editor_gain_mixed_hint">This stretch has different gain values; applying sets them all to this value.</string>
+    <string name="editor_gain_original">0 dB (original)</string>
+    <string name="editor_gain_original_mult">1.00x (original)</string>
+    <string name="editor_gain_reset">Restore original</string>
+    <string name="editor_gain_decrease">Decrease gain</string>
+    <string name="editor_gain_increase">Increase gain</string>
+    <string name="editor_gain_presets">Presets</string>
+    <string name="editor_gain_applied">Volume gain set to %1$s</string>
+    <string name="editor_gain_apply">Apply</string>
+    <string name="editor_gain_clipping_hint">High positive gain may clip loud passages; adjust while previewing.</string>
+
 <!-- English needs a plural form; Chinese does not, so values-zh keeps the
          plain strings and this block exists only in values/. -->
     <plurals name="apps_count">

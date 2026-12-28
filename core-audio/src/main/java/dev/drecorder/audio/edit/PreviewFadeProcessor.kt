@@ -5,41 +5,45 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.audio.BaseAudioProcessor
 import java.nio.ByteBuffer
-import kotlin.math.max
-import kotlin.math.min
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 
 /**
- * Applies the track's first and last fade during **preview playback**.
+ * Applies the whole track's fades and gains during preview playback.
  *
- * media3's CompositionPlayer ignores item-level audio processors, so the
- * exporter's [dev.drecorder.audio.edit.FadeAudioProcessor] is never heard when
- * previewing. This processor is installed on the ExoPlayer audio sink instead.
+ * ExoPlayer's audio sink sees one continuous PCM stream with no reliable item
+ * boundaries, so the exporter's clip-level processors cannot be used here.
+ * Instead every clip's effect is flattened onto the track timeline and evaluated
+ * at each frame's absolute track time. [startOffsetMs] is written before play
+ * and seek, and read again on every flush so the cursor lines up with playback.
  *
- * It applies only the *track-level* fades: the fade-in on the first clip and
- * the fade-out on the last clip, measured against the whole track. Fades on
- * clips in the middle of a merged track are still exported correctly, but are
- * not reproduced here — ExoPlayer's sink sees one continuous PCM stream with
- * no reliable item boundary to attach per-clip ramps to.
- *
- * [startOffsetMs] is read on every flush. The player updates it before play
- * and seek so the ramp is measured against the track's absolute timeline:
- * starting playback at 8 s of a 10 s track still fades out the last 2 s, and
- * a fade-in that was skipped over is simply not replayed.
+ * [effects] is replaced atomically while playing: dragging the gain slider
+ * updates the sound without restarting the player. A short one-pole smoothing
+ * on the amplitude change prevents clicks when the gain jumps.
  */
 class PreviewFadeProcessor(
-    private val fadeInMs: Long,
-    private val fadeOutMs: Long,
-    private val trackDurationMs: Long,
-    private val startOffsetMs: () -> Long,
+    startOffsetMs: () -> Long,
+    effects: List<TrackEffect> = emptyList(),
 ) : BaseAudioProcessor() {
 
+    @Volatile
+    private var activeEffects: List<TrackEffect> = effects
+    private val startOffsetMs: () -> Long = startOffsetMs
     private var processedFrames = 0L
+    private var smoothedGain = GainSpec.UNITY_PERMILLE / 1000f
+
+    /** Replaces the effect snapshot for subsequent buffers. */
+    fun updateEffects(updated: List<TrackEffect>) {
+        activeEffects = updated
+    }
+
+    fun hasActiveEffect(): Boolean = activeEffects.hasActiveEffect()
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
-        return if (fadeInMs > 0L || fadeOutMs > 0L) inputAudioFormat
+        return if (hasActiveEffect()) inputAudioFormat
         else AudioProcessor.AudioFormat.NOT_SET
     }
 
@@ -52,48 +56,41 @@ class PreviewFadeProcessor(
         val out = replaceOutputBuffer(frames * bytesPerFrame)
         val sampleRate = format.sampleRate
         val channels = format.channelCount
-        val totalFrames = trackDurationMs * sampleRate / 1_000L
-        val fadeInFrames = (fadeInMs * sampleRate / 1_000L).coerceAtMost(totalFrames)
-        val fadeOutFrames = (fadeOutMs * sampleRate / 1_000L)
-            .coerceAtMost(max(0L, totalFrames - fadeInFrames))
-        val fadeOutStart = max(0L, totalFrames - fadeOutFrames)
+        val effects = activeEffects
+        // ~10 ms transition for a step change in gain, while fade envelopes
+        // (which are already gradual) are followed exactly.
+        val smoothing = (1f - kotlin.math.exp(-1f / (sampleRate * 0.003f))).coerceIn(0f, 1f)
 
         repeat(frames) { frame ->
-            val gain = gainAt(processedFrames + frame, fadeInFrames, fadeOutStart, totalFrames)
+            val timeMs = (processedFrames + frame) * 1_000L / sampleRate
+            // The fade envelope is exact; only gain steps are smoothed so a
+            // slider drag cannot produce a click, and a fade-out still reaches
+            // silence on its last frame.
+            val gain = effects.envelopeAt(timeMs) * smoothedGain
+            val targetGain = effects.gainAt(timeMs)
+            smoothedGain += (targetGain - smoothedGain) * smoothing
             repeat(channels) {
                 val low = inputBuffer.get().toInt() and 0xFF
                 val high = inputBuffer.get().toInt() and 0xFF
                 val sample = (low or (high shl 8)).toShort().toInt()
-                val faded = (sample * gain).toInt().toShort().toInt()
-                out.put((faded and 0xFF).toByte())
-                out.put(((faded shr 8) and 0xFF).toByte())
+                val scaled = (sample * gain).roundToInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort().toInt()
+                out.put((scaled and 0xFF).toByte())
+                out.put(((scaled shr 8) and 0xFF).toByte())
             }
         }
         processedFrames += frames
         out.flip()
     }
 
-    private fun gainAt(frame: Long, fadeInFrames: Long, fadeOutStart: Long, totalFrames: Long): Float {
-        var gain = 1f
-        if (fadeInFrames > 0L && frame < fadeInFrames) {
-            gain = min(gain, frame.toFloat() / fadeInFrames.toFloat())
-        }
-        if (fadeOutStart < totalFrames && frame >= fadeOutStart) {
-            val remaining = max(0L, totalFrames - frame)
-            gain = min(gain, remaining.toFloat() / (totalFrames - fadeOutStart).toFloat())
-        }
-        return gain.coerceIn(0f, 1f)
-    }
-
     override fun onFlush(streamMetadata: StreamMetadata) {
-        // The player sets startOffsetMs before play/seek, and ExoPlayer flushes
-        // the sink at exactly those moments. Re-derive the frame cursor from the
-        // track's absolute time so the ramp lines up with what the user hears.
         processedFrames = startOffsetMs().coerceAtLeast(0L) *
             outputAudioFormat.sampleRate / 1_000L
+        smoothedGain = activeEffects.gainAt(startOffsetMs().coerceAtLeast(0L))
     }
 
     override fun onReset() {
         processedFrames = 0L
+        smoothedGain = GainSpec.UNITY_PERMILLE / 1000f
     }
 }

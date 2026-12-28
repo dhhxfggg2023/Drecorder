@@ -54,9 +54,11 @@ object AudioInbox {
         val staged = withContext(Dispatchers.IO) {
             val temporary = File(app.cacheDir, "import-" + System.currentTimeMillis())
             try {
-                app.contentResolver.openInputStream(uri)?.use { input ->
-                    temporary.outputStream().use { output -> input.copyTo(output) }
-                } ?: return@withContext null
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        temporary.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }.getOrNull() ?: return@withContext null
                 AudioImport.copyInto(temporary, directory, safeName)
             } finally {
                 runCatching { temporary.delete() }

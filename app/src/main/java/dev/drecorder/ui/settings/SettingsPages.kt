@@ -258,7 +258,9 @@ fun ScopeSettingsScreen(
 fun AudioSettingsScreen(
     settings: RecordSettings,
     aacAvailable: Boolean,
+    gainUnit: UiPreferences.GainUnit = UiPreferences.GainUnit.Decibels,
     onChange: (sampleRate: Int, channelCount: Int, bitRate: Int, format: String) -> Unit,
+    onGainUnitChange: (UiPreferences.GainUnit) -> Unit = {},
     onBack: () -> Unit,
 ) {
     var sampleRate by remember(settings) { mutableIntStateOf(settings.sampleRate) }
@@ -337,6 +339,29 @@ fun AudioSettingsScreen(
 
             Spacer(Modifier.height(10.dp))
             HintText(stringResource(R.string.home_size_per_minute, formatSize(bytesPerMinute)))
+        }
+
+        SectionCard(
+            title = stringResource(R.string.settings_editor_gain),
+            icon = Icons.Filled.GraphicEq,
+        ) {
+            SettingsSectionTitle(stringResource(R.string.settings_gain_unit))
+            ChoicePillGroup(
+                options = listOf(UiPreferences.GainUnit.Decibels, UiPreferences.GainUnit.Multiplier),
+                selected = gainUnit,
+                label = {
+                    stringResource(
+                        if (it == UiPreferences.GainUnit.Decibels) {
+                            R.string.settings_gain_unit_db
+                        } else {
+                            R.string.settings_gain_unit_mult
+                        },
+                    )
+                },
+                onSelect = onGainUnitChange,
+            )
+            Spacer(Modifier.height(6.dp))
+            HintText(stringResource(R.string.settings_gain_unit_hint))
         }
     }
 }

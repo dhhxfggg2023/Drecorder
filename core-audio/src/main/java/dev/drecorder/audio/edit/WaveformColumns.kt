@@ -49,6 +49,12 @@ class ColumnPeaks(
      * a column with no audio at all — the two are told apart by [mins].
      */
     val means: IntArray,
+    /**
+     * Whether a source bucket in this column reached PCM16 full scale after
+     * the track's gain was applied. One column = one drawn stick, so the
+     * clipping indicator lands on the exact stretch that actually clips.
+     */
+    val clipped: BooleanArray = BooleanArray(mins.size),
 ) {
 
     init {
@@ -58,6 +64,9 @@ class ColumnPeaks(
         }
         require(means.size == mins.size) {
             "means must have the same length as the extremes (${means.size} vs ${mins.size})"
+        }
+        require(clipped.size == mins.size) {
+            "clipped must have the same length as the extremes (${clipped.size} vs ${mins.size})"
         }
     }
 
@@ -111,6 +120,12 @@ class WaveformColumns internal constructor(
     fun meanAt(index: Int): Int {
         val at = base + index
         return if (at in source.means.indices) source.means[at] else 0
+    }
+
+    /** Whether column [index] contains audio that reached PCM16 full scale. */
+    fun isClipped(index: Int): Boolean {
+        val at = base + index
+        return at in source.clipped.indices && source.clipped[at]
     }
 
     /** Whether column [index] has any audio behind it. */
@@ -173,8 +188,9 @@ object WaveformBins {
         val mins = IntArray(count) { WaveformColumns.EMPTY }
         val maxs = IntArray(count) { WaveformColumns.EMPTY }
         val means = IntArray(count)
+        val clipped = BooleanArray(count)
         val bucketCount = peaks.bucketCount
-        if (bucketCount == 0) return ColumnPeaks(column, firstColumnStartMs, mins, maxs, means)
+        if (bucketCount == 0) return ColumnPeaks(column, firstColumnStartMs, mins, maxs, means, clipped)
 
         val bucketsPerSecond = peaks.bucketsPerSecond
         val bucketMs = (1_000L / bucketsPerSecond).coerceAtLeast(1L)
@@ -192,6 +208,7 @@ object WaveformBins {
             var high = Int.MIN_VALUE
             var amplitudeSum = 0L
             var seen = 0
+            var reachedFullScale = false
             for (bucket in firstBucket..lastBucket) {
                 if (bucket < 0 || bucket >= bucketCount) continue
                 val bucketStartMs = peaks.bucketStartMs(bucket)
@@ -204,15 +221,21 @@ object WaveformBins {
                 if (minV < low) low = minV
                 if (maxV > high) high = maxV
                 amplitudeSum += (abs(minV) + abs(maxV)) / 2
+                // TrackPeaks clamps boosted samples to Short.MIN_VALUE..MAX_VALUE,
+                // so a sample that actually clipped sits at one of those exact ends.
+                if (maxV >= Short.MAX_VALUE.toInt() || minV <= Short.MIN_VALUE.toInt()) {
+                    reachedFullScale = true
+                }
                 seen++
             }
             if (low != Int.MAX_VALUE) {
                 mins[index] = low
                 maxs[index] = high
                 means[index] = if (seen == 0) 0 else (amplitudeSum / seen).toInt()
+                clipped[index] = reachedFullScale
             }
         }
-        return ColumnPeaks(column, firstColumnStartMs, mins, maxs, means)
+        return ColumnPeaks(column, firstColumnStartMs, mins, maxs, means, clipped)
     }
 
     /**

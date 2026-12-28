@@ -12,9 +12,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import dev.drecorder.audio.edit.EditClip
-import dev.drecorder.audio.edit.PreviewFadeProcessor
 import dev.drecorder.audio.edit.EditPreview
+import dev.drecorder.audio.edit.PreviewFadeProcessor
 import dev.drecorder.audio.edit.PreviewItem
+import dev.drecorder.audio.edit.TrackEffect
+import dev.drecorder.audio.edit.hasActiveEffect
+import dev.drecorder.audio.edit.trackEffects
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,15 +25,17 @@ import kotlinx.coroutines.flow.SharedFlow
 /**
  * Plays the track the editor is working on.
  *
- * Without fades this is a plain [ExoPlayer] playlist that plays the original
- * AAC bytes without a decode. With fades it uses a second ExoPlayer whose audio
+ * Without effects this is a plain [ExoPlayer] playlist that plays the original
+ * AAC bytes without a decode. With effects it uses a second ExoPlayer whose audio
  * sink carries a [PreviewFadeProcessor]: media3's CompositionPlayer ignores
  * item-level audio processors, so the exporter's FadeAudioProcessor is never
  * heard otherwise. Both players share the [Player] interface and the editor
  * only calls that.
  *
- * Seeking is by track time in both paths; [EditPreview.locate] translates a
- * moment into (playlist index, offset inside the clip).
+ * Seeking and position are always in track time: [EditPreview.locate] and
+ * [EditPreview.outputMsAt] translate between track time and (item, offset).
+ * Media3's seekTo(long) seeks inside the *current* item, so passing track time
+ * to it broke playback and seeking on any multi-clip track with effects.
  */
 @androidx.media3.common.util.UnstableApi
 @androidx.media3.common.util.ExperimentalApi
@@ -40,14 +45,17 @@ class EditPreviewPlayer(context: Context) {
 
     private val plainPlayer: ExoPlayer = ExoPlayer.Builder(appContext).build()
 
-    /** Populated only when a fade is present; null otherwise. */
-    private var fadePlayer: ExoPlayer? = null
+    /** Populated only when effects are present; null otherwise. */
+    private var effectPlayer: ExoPlayer? = null
 
-    /** Shared with the fade processor so it can measure the ramp in track time. */
+    /** Processor installed on [effectPlayer]'s audio sink. */
+    private var processor: PreviewFadeProcessor? = null
+
+    /** Shared with the processor so it can measure effects in track time. */
     private val startOffsetMs = AtomicLong(0L)
 
     /** Which path the last [play] used, so every other method routes correctly. */
-    private var usingFade = false
+    private var usingEffects = false
 
     /** The playlist the current player loaded, kept to translate positions both ways. */
     private var items: List<PreviewItem> = emptyList()
@@ -93,10 +101,11 @@ class EditPreviewPlayer(context: Context) {
         fromMs: Long = 0L,
         durationOf: (java.io.File) -> Long = { 0L },
     ): Boolean {
-        val hasFade = clips.any { it.fade.active }
+        val effects = clips.trackEffects()
+        val hasEffects = effects.hasActiveEffect()
         val playlist = EditPreview.build(clips)
         val seek = EditPreview.locate(playlist, fromMs)
-        log("play from=" + fromMs + " clips=" + playlist.size + " seek=" + seek?.index + "@" + seek?.offsetMs + " fade=" + hasFade)
+        log("play from=" + fromMs + " clips=" + playlist.size + " seek=" + seek?.index + "@" + seek?.offsetMs + " effects=" + hasEffects)
         if (seek == null) {
             lastError = "nothing to play"
             return false
@@ -104,22 +113,18 @@ class EditPreviewPlayer(context: Context) {
 
         startOffsetMs.set(fromMs.coerceAtLeast(0L))
         val player: ExoPlayer
-        if (hasFade) {
-            // Only the outermost fades are previewable: the sink sees one
-            // continuous stream with no reliable per-item boundary.
-            val fadeIn = clips.firstOrNull()?.fade?.fadeInMs ?: 0L
-            val fadeOut = clips.lastOrNull()?.fade?.fadeOutMs ?: 0L
-            val total = EditPreview.totalMs(playlist)
+        if (hasEffects) {
             val result = runCatching {
-                releaseFadePlayer()
+                releaseEffectPlayer()
                 startOffsetMs.set(fromMs.coerceAtLeast(0L))
-                val factory = FadeRenderersFactory(appContext, fadeIn, fadeOut, total, startOffsetMs)
+                val factory = EffectRenderersFactory(appContext, startOffsetMs, effects)
                 val created = ExoPlayer.Builder(appContext)
                     .setRenderersFactory(factory)
                     .build()
                 created.addListener(playerListener)
                 runCatching { created.setAudioAttributes(AudioAttributes.DEFAULT, true) }
-                fadePlayer = created
+                effectPlayer = created
+                processor = factory.processor
                 created
             }
             if (result.isFailure) {
@@ -127,10 +132,10 @@ class EditPreviewPlayer(context: Context) {
                 return false
             }
             player = result.getOrThrow()
-            usingFade = true
+            usingEffects = true
         } else {
-            releaseFadePlayer()
-            usingFade = false
+            releaseEffectPlayer()
+            usingEffects = false
             player = plainPlayer
         }
 
@@ -150,20 +155,32 @@ class EditPreviewPlayer(context: Context) {
         return result.isSuccess
     }
 
-    /** Renderers factory that installs the fade processor on the audio sink. */
-    private class FadeRenderersFactory(
+    /**
+     * Replaces the effect snapshot on the active player without restarting it.
+     * Returns false when the effect path is not active, so the caller can
+     * decide whether to restart playback with the new effects.
+     */
+    fun updateEffects(clips: List<EditClip>): Boolean {
+        val updated = clips.trackEffects()
+        return processor?.let {
+            it.updateEffects(updated)
+            true
+        } ?: false
+    }
+
+    /** Renderers factory that installs the effect processor on the audio sink. */
+    private class EffectRenderersFactory(
         context: Context,
-        private val fadeInMs: Long,
-        private val fadeOutMs: Long,
-        private val trackMs: Long,
         private val startOffsetMs: AtomicLong,
+        effects: List<TrackEffect>,
     ) : DefaultRenderersFactory(context) {
+        val processor = PreviewFadeProcessor(startOffsetMs::get, effects)
+
         override fun buildAudioSink(
             context: Context,
             enableFloatOutput: Boolean,
             enableAudioOutputPlaybackParameters: Boolean,
         ): AudioSink {
-            val processor = PreviewFadeProcessor(fadeInMs, fadeOutMs, trackMs, startOffsetMs::get)
             return DefaultAudioSink.Builder(context)
                 // The processor only handles PCM16; float output would bypass it.
                 .setEnableFloatOutput(false)
@@ -172,13 +189,14 @@ class EditPreviewPlayer(context: Context) {
         }
     }
 
-    /** Drops the fade player, if there is one. */
-    private fun releaseFadePlayer() {
-        fadePlayer?.let { player ->
+    /** Drops the effect player, if there is one. */
+    private fun releaseEffectPlayer() {
+        effectPlayer?.let { player ->
             runCatching { player.removeListener(playerListener) }
             runCatching { player.release() }
         }
-        fadePlayer = null
+        effectPlayer = null
+        processor = null
     }
 
     private fun mediaItemFor(item: PreviewItem): MediaItem {
@@ -194,18 +212,15 @@ class EditPreviewPlayer(context: Context) {
             .build()
     }
 
-    private fun activePlayer(): ExoPlayer = if (usingFade) fadePlayer ?: plainPlayer else plainPlayer
+    private fun activePlayer(): ExoPlayer = if (usingEffects) effectPlayer ?: plainPlayer else plainPlayer
 
     /** Moves playback to [outputMs] of the track. */
     fun seekTo(outputMs: Long) {
-        startOffsetMs.set(outputMs.coerceAtLeast(0L))
-        if (usingFade) {
-            fadePlayer?.let { runCatching { it.seekTo(outputMs) } }
-            return
-        }
         val seek = EditPreview.locate(items, outputMs) ?: return
+        startOffsetMs.set(outputMs.coerceAtLeast(0L))
         log("seek to=" + outputMs + " index=" + seek.index + " offset=" + seek.offsetMs)
-        runCatching { plainPlayer.seekTo(seek.index, seek.offsetMs) }
+        // Media3's seekTo(long) targets the current item, not the playlist.
+        runCatching { activePlayer().seekTo(seek.index, seek.offsetMs) }
     }
 
     /** Pauses without dropping the playlist, so pressing play again resumes. */
@@ -223,11 +238,7 @@ class EditPreviewPlayer(context: Context) {
     val positionMs: Long
         get() = runCatching {
             val player = activePlayer()
-            if (usingFade) {
-                player.currentPosition
-            } else {
-                EditPreview.outputMsAt(items, player.currentMediaItemIndex, player.currentPosition) ?: 0L
-            }
+            EditPreview.outputMsAt(items, player.currentMediaItemIndex, player.currentPosition) ?: 0L
         }.getOrDefault(0L)
 
     val durationMs: Long
@@ -266,7 +277,7 @@ class EditPreviewPlayer(context: Context) {
             plainPlayer.removeListener(playerListener)
             plainPlayer.release()
         }
-        releaseFadePlayer()
+        releaseEffectPlayer()
     }
 
     private fun log(message: String) {
